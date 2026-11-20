@@ -54,8 +54,24 @@ Fixpoint maintain (fuel : nat) : bool :=
     ask ["maintenance-heartbeat"] (fun _ =>
     ask ["markets"] (fun markets =>
     if reconcile_all markets then ask ["sleep"] (fun _ => maintain f) else false)) end.
+Fixpoint dashboard (fuel : nat) : bool :=
+  match fuel with O => true | S f =>
+    ask ["catalog-dashboard"] (fun lines =>
+    if show lines then ask ["sleep"] (fun _ => dashboard f) else false) end.
+Fixpoint logs (fuel : nat) (market participant cursor : string) : bool :=
+  match fuel with O => true | S f =>
+    ask ["logs-read", market, participant, cursor] (fun result => match result with
+    | [next, text] => if (if seq text "" then true else output text) then
+        ask ["sleep"] (fun _ => logs f market participant next) else false
+    | _ => fail "invalid log cursor" end) end.
 service_dispatch (args : list string) : bool :=
   match args with
+  | ["service", "ensure", "--json"] => ask ["maintenance-ensure"] (fun state =>
+      match state with [disposition] => ask ["catalog", disposition] show | _ => fail "invalid service identity" end)
+  | ["service", "ensure"] => ask ["maintenance-ensure"] show
+  | ["service", "snapshot", "--json"] => ask ["catalog", "snapshot"] show
+  | ["service", "watch"] => dashboard 1000000000
+  | ["participant", "watch", market, participant] => logs 1000000000 market participant ""
   | ["service", "start"] => ask ["maintenance-start"] (fun _ => output "Agora maintenance service started")
   | ["service", "stop"] => ask ["maintenance-stop"] (fun _ => output "Agora maintenance service stopped")
   | ["service", "status"] => ask ["maintenance-status"] show

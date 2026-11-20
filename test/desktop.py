@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Desktop control contract: singleton ensure, retained catalog, read-only logs.
+No coding agents, model calls, or VMs are started.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+here = Path(__file__).resolve().parents[1]
+directory = here / ".agora" / f"desktop-{time.time_ns()}"
+directory.mkdir(parents=True, mode=0o700)
+env = dict(os.environ, AGORA_HOME=str(directory / "state"))
+passed = []
+observer = None
+
+def command(*args, cwd=here):
+    return subprocess.check_output(list(map(str, args)), cwd=cwd, env=env, text=True)
+def cli(*args):
+    return command(here / "agora", *args)
+def check(label, condition):
+    assert condition, label
+    passed.append(label)
+    print("ok " + label, flush=True)
+def wait(predicate):
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        if predicate(): return
+        time.sleep(.1)
+    raise AssertionError("timeout; inspect " + str(directory))
+
+try:
+    seed = directory / "seed"
+    seed.mkdir()
+    (seed / "README.md").write_text("Desktop fixture.\n")
+    goal = directory / "GOAL.md"
+    goal.write_text("Preserve README.md.\n")
+    command("git", "init", "-q", cwd=seed)
+    command("git", "add", ".", cwd=seed)
+    command("git", "-c", "user.name=Agora", "-c", "user.email=agora@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture", cwd=seed)
+    cli("init")
+    cli("market", "create", "retained", "--repo", seed, "--goal", goal, "--participant", "alpha=sh", "--participant", "beta=sh")
+    processes = [subprocess.Popen([here / "agora", "service", "ensure", "--json"], cwd=here, env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(6)]
+    values = []
+    for process in processes:
+        stdout, stderr = process.communicate(timeout=35)
+        assert process.returncode == 0, stderr
+        values.append(json.loads(stdout))
+    check("concurrent ensure creates exactly one service", sum(v["disposition"] == "created" for v in values) == 1)
+    check("every ensure returns the same state directory", all(v["root"] == env["AGORA_HOME"] and v["service"]["running"] for v in values))
+    service = directory / "state/service.json"
+    pid = json.loads(service.read_text())["pid"]
+    again = json.loads(cli("service", "ensure", "--json"))
+    check("repeated ensure reuses the live process", again["disposition"] == "existing" and json.loads(service.read_text())["pid"] == pid)
+    runs = again["runs"]
+    check("catalog includes retained runs and all participant profiles", runs[0]["id"] == "retained" and [p["name"] for p in runs[0]["participants"]] == ["alpha", "beta"])
+    runtime = directory / "state/runtime/retained"
+    token = (runtime / "participants/alpha/workspace-token").read_text()
+    check("desktop catalog does not expose workspace capabilities", token not in json.dumps(again))
+    check("prepared historical markets are not started by ensure", runs[0]["state"] == ["prepared"] and not list((runtime / "processes").glob("*.json")))
+    log = runtime / "logs/worker-alpha.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("first observation\n")
+    target = directory / "observer.log"
+    with target.open("wb") as output:
+        observer = subprocess.Popen([here / "agora", "participant", "watch", "retained", "alpha"], cwd=here, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+        wait(lambda: "first observation" in target.read_text())
+        with log.open("a") as stream: stream.write("second observation\n")
+        wait(lambda: "second observation" in target.read_text())
+        check("observer follows output without starting a participant", not list((runtime / "processes").glob("*.json")))
+        log.rename(log.with_suffix(".old"))
+        log.write_text("replacement output\n")
+        wait(lambda: "replacement output" in target.read_text())
+        check("observer reattaches to a replaced log", True)
+        observer.terminate(); observer.wait(timeout=5); observer = None
+    check("closing an observer leaves the service running", json.loads(cli("service", "snapshot", "--json"))["service"]["running"])
+    cli("service", "stop")
+    check("snapshot observes a stopped service without restarting it", not json.loads(cli("service", "snapshot", "--json"))["service"]["running"])
+finally:
+    if observer is not None:
+        observer.terminate(); observer.wait(timeout=5)
+    subprocess.run([here / "agora", "service", "stop"], cwd=here, env=env, stdout=subprocess.DEVNULL)
+    (directory / "report.json").write_text(json.dumps({"passed": passed, "model_calls": 0}, indent=2) + "\n")
+    print(f"Saved {directory / 'report.json'}", flush=True)

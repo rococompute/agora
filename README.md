@@ -98,6 +98,19 @@ errors stop the worker and are logged. Inspect
 ./agora service stop                # stops maintenance, leaves markets running
 ```
 
+Desktop frontends can use `service ensure --json` to get or create the
+single service for an `AGORA_HOME`, including under concurrent startup.
+`service snapshot --json` reads the versioned retained-market/participant
+catalog without starting anything. It contains no workspace capabilities.
+`service watch` renders that catalog in a terminal;
+`participant watch ID NAME` follows coordinator, worker and recent guest
+output across log replacement. Closing these observers leaves the service,
+markets and VMs running.
+
+The C12 fork uses these commands at startup to create its Agora workspace
+group and restore views of retained runs. The desktop integration restores
+observers; stopped, prepared and finished markets are not restarted for display.
+
 `service run` runs in the foreground; `service once [ID]` performs one pass.
 The Soma service monitors markets marked `running` and repairs individual
 crashed native coordinators, workspace/inbox services, and model workers.
@@ -222,6 +235,7 @@ python3 test/runtime.py
 python3 test/maintenance.py          # native process crash/recovery
 python3 test/maintenance.py --vm     # also kills/restores a real shell VM
 python3 test/continuation.py         # six agent protocols, synthetic network failures
+python3 test/desktop.py              # concurrent ensure, retained catalog, log following
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,

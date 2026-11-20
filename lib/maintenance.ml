@@ -23,6 +23,25 @@ let start root =
       (Resources.controller()) ["service";"run"])
 let heartbeat root = write(root/"service-heartbeat.json")
   (json_text(`Assoc["pid",`Int(Unix.getpid());"at",`Float(now())]))
+let running root =
+  let free=acquire(service_lock root) in
+  if free then release(service_lock root);
+  not free
+let ensure root =
+  let lock=root/"service-launch.lock" in
+  let rec enter fuel =
+    if acquire lock then () else if fuel>0 then (Unix.sleepf 0.05;enter(fuel-1))
+    else fail "maintenance startup is busy" in
+  enter 200;
+  Fun.protect ~finally:(fun ()->release lock) (fun ()->
+    if running root then "existing" else begin
+      ignore(Resources.spawn_at (receipt root) (root/"service.log") "maintenance"
+        (Resources.controller()) ["service";"run"]);
+      let rec ready fuel =
+        if running root then "created" else if fuel>0 then (Unix.sleepf 0.05;ready(fuel-1))
+        else fail "maintenance did not become ready; inspect service.log" in
+      ready 200
+    end)
 let status root =
   let available=acquire(service_lock root) in
   if available then release(service_lock root);

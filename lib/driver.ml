@@ -18,6 +18,10 @@ let perform args =
   | ["lifecycle-unlock";m] -> Maintenance.release(Maintenance.market_lock root m);Lwt.return []
   | ["maintenance-lock"] -> Lwt.return[if Maintenance.acquire(Maintenance.service_lock root) then "locked" else "busy"]
   | ["maintenance-start"] -> Lwt.return[Maintenance.start root]
+  | ["maintenance-ensure"] -> Lwt.return[Maintenance.ensure root]
+  | ["catalog";disposition] -> Catalog.snapshot root disposition >|= fun j->[json_text j]
+  | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
+  | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)
   | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
   | ["maintenance-heartbeat"] -> Maintenance.heartbeat root;Lwt.return []
