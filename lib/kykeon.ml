@@ -23,7 +23,7 @@ let turn root market participant args =
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
-    "--console";"screen";"--stdin-null";"--timeout";"240";"--"]@args in
+    "--console";(if provider="sh" then "screen" else "raw");"--stdin-null";"--timeout";"240";"--"]@args in
   let receipt=Resources.process_path root market ("guest-"^participant) in
   let log=run/"console.log" in
   let fd=Unix.openfile log [Unix.O_CREAT;Unix.O_WRONLY;Unix.O_APPEND] 0o600 in
@@ -33,13 +33,13 @@ let turn root market participant args =
       if n=0 then fail "short console log write" else append(offset+n) in append 0 in
   Lwt.finalize(fun ()->
     Lwt.catch (fun ()->
-    Process.run ~group:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
+    Process.run ~group:true ~capture_tail:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
       ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
-    let text=read log in
+    let text=r.stdout^"\n"^r.stderr in
     let contains needle=let n=String.length needle in
       let rec loop i=i+n<=String.length text && (String.sub text i n=needle || loop(i+1)) in loop 0 in
     let outcome=if contains "agent exited with status " then "application"
       else if contains "timeout after " then "timeout" else "crash" in
-    [string_of_int r.code;log;outcome])
-    (function Lwt_unix.Timeout->Lwt.return["124";log;"timeout"]|e->Lwt.fail e))
+    [string_of_int r.code;log;outcome] @ Agent_events.fields(Agent_events.decode ~provider ~code:r.code (r.stdout^"\n"^r.stderr)))
+    (function Lwt_unix.Timeout->Lwt.return(["124";log;"timeout"] @ Agent_events.fields Agent_events.idle)|e->Lwt.fail e))
     (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;Lwt.return_unit))

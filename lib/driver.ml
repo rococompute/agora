@@ -26,6 +26,8 @@ let perform args =
   | ["maintenance-reserve";m;role;count;due] -> Maintenance.reserve root m role count due;Lwt.return []
   | ["maintenance-restart";m;role] -> Lwt.return[Maintenance.restart root m role]
   | ["worker-halt";m;p;reason] -> Maintenance.halt root m p reason;Lwt.return []
+  | ["continuation";m;p;rid] -> Lwt.return(Continuation.pending root m p rid)
+  | ["worker-transient";m;p;rid;log;reason] -> Continuation.record root m p rid log reason >|= fun ()->[]
   | ["worker-lease";m;p] -> id p;
     if not(Maintenance.acquire(Resources.runtime root m/"participants"/p/"worker.lock")) then fail "participant already has a model worker";
     Lwt.return []

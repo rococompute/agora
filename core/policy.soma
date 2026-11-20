@@ -22,9 +22,13 @@ Fixpoint finish_tail (text : string) : bool :=
 has_finish (text : string) : bool := seq (Stdlib.Strings.String.substring 0 9 text) "finished:" || finish_tail text.
 finished (observation : list string) : bool :=
   match observation with state :: text :: _ => seq state "available" && has_finish text | _ => false end.
-guest_args (provider : string) : list string :=
-  let prompt := "Read /home/agent/work/.agora-worker/request.md. Complete that Pantheon request and write /home/agent/work/.agora-worker/reply.json as instructed. Do not send HTTP requests or commit." in
-  if seq provider "codex" then ["exec", "--skip-git-repo-check", prompt] else
-  if seq provider "claude" then ["--print", "--dangerously-skip-permissions", prompt] else
+request_prompt : string := "Read /home/agent/work/.agora-worker/request.md. Complete that Pantheon request and write /home/agent/work/.agora-worker/reply.json as instructed. Do not send HTTP requests or commit.".
+continue_prompt : string := "Continue. The previous invocation stopped on a network/provider error. Read /home/agent/work/.agora-worker/previous-turn.txt for its context, then read /home/agent/work/.agora-worker/request.md. Resume from the checkpointed files, check what has already been done before repeating actions, and complete that same request. Write .agora-worker/reply.json as instructed. Do not send HTTP requests or commit.".
+agent_args (provider prompt : string) : list string :=
+  if seq provider "codex" then ["exec", "--json", "--skip-git-repo-check", prompt] else
+  if seq provider "claude" then ["--print", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", prompt] else
   if seq provider "grok" then ["-p", prompt] else
-  if seq provider "muse" then ["exec", prompt] else [].
+  if seq provider "muse" then ["exec", prompt] else
+  if seq provider "pi" then ["--mode", "json", "--no-session", prompt] else
+  if seq provider "opencode" then ["run", "--format", "json", prompt] else [].
+guest_args (provider : string) : list string := agent_args provider request_prompt.

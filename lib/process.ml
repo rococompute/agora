@@ -7,7 +7,8 @@ let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -
   128 + Option.value ~default:0 (List.assoc_opt n
     [Sys.sighup,1;Sys.sigint,2;Sys.sigquit,3;Sys.sigill,4;Sys.sigabrt,6;
      Sys.sigfpe,8;Sys.sigkill,9;Sys.sigsegv,11;Sys.sigpipe,13;Sys.sigalrm,14;Sys.sigterm,15])
-let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
+let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(capture_tail=false) ?(capture_limit=2*1024*1024) ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
+  if capture_limit<1 then invalid_arg "capture_limit must be positive";
   let owner=random_token() in
   Option.iter(fun(path,metadata)->Resources.pending path owner prog args metadata) receipt;
   let prog,args=if group then
@@ -23,9 +24,17 @@ let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(on_spawn=(fun
       let b = Buffer.create 1024 in
       let rec loop () = Lwt_io.read ~count:4096 channel >>= function
         | "" -> Lwt.return (Buffer.contents b)
-        | s -> if Buffer.length b + String.length s > 2*1024*1024 then
-            (p#terminate; Lwt.fail (Error "process output exceeded 2 MiB"))
-          else (on_output s;Buffer.add_string b s; loop ()) in loop () in
+        | s ->
+          on_output s;
+          if Buffer.length b + String.length s > capture_limit then
+            if capture_tail then begin
+              (* Keep a bounded recent tail; trim half at a time so long
+                 JSON streams don't cause quadratic copying or VM kills. *)
+              let text=Buffer.contents b ^ s in
+              let keep=max 1 Stdlib.(capture_limit / 2) in
+              Buffer.clear b;Buffer.add_substring b text (String.length text-keep) keep;loop ()
+            end else (p#terminate; Lwt.fail (Error "process output exceeded capture limit"))
+          else (Buffer.add_string b s; loop ()) in loop () in
     Lwt.both input (Lwt.both (read p#stdout) (read p#stderr)) >>= fun (_, (stdout,stderr)) ->
     p#status >|= fun code -> {code=status code;stdout;stderr}))
     (fun ()->if group then (try Unix.kill (-p#pid) Sys.sigkill with _->());

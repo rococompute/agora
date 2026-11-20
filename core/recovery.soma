@@ -1,0 +1,27 @@
+Import core.policy.
+(** Only explicit terminal network/provider errors can be continued. The host
+    decodes protocol records; all retry and permanent-error policy stays here. *)
+Fixpoint contains (needle text : string) : bool :=
+  if seq (Stdlib.Strings.String.substring 0 (Stdlib.Strings.String.length needle) text) needle then true else
+  match text with Stdlib.Strings.String.EmptyString => false
+  | Stdlib.Strings.String.String _ rest => contains needle rest end.
+mentions (words : list string) (text : string) : bool := existsb (fun word => contains word text) words.
+recoverable_error (status retryable message : string) : bool :=
+  let permanent := mentions ["insufficient_quota", "quota exhausted", "quota exceeded", "usage limit", "out of credits",
+    "credit balance", "billing", "insufficient balance", "invalid api key", "authentication", "unauthorized",
+    "permission denied", "context length", "context_length", "context window", "model not found", "does not exist",
+    "cancelled", "canceled", "aborted"] message in
+  let client_error := has status ["400", "401", "402", "403", "404", "405", "413", "422"] in
+  negb permanent && negb client_error && negb (seq retryable "no") &&
+  (has status ["408", "425", "429", "500", "502", "503", "504", "529"] ||
+    mentions ["econnreset", "etimedout", "econnrefused", "connection reset", "connection refused", "socket hang up",
+      "fetch failed", "error sending request", "network error", "network connection", "temporarily unavailable", "service unavailable",
+      "overloaded", "stream disconnected", "stream terminated", "connection closed", "stream ended unexpectedly",
+      "request timed out", "connection timed out"] message).
+continuable (provider : string) (result : list string) : bool :=
+  match result with _ :: _ :: outcome :: state :: status :: retryable :: message :: [] =>
+    has provider ["claude", "codex", "grok", "muse", "pi", "opencode"] &&
+    seq outcome "application" && seq state "error" && recoverable_error status retryable message
+  | _ => false end.
+terminal_error (result : list string) : bool :=
+  match result with _ :: _ :: _ :: state :: _ => has state ["error", "aborted"] | _ => false end.

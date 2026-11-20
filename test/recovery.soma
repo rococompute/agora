@@ -1,0 +1,24 @@
+Import core.policy core.recovery.
+Require Soma.Host.
+check (name : string) (ok : bool) : string :=
+  Stdlib.Strings.String.append (if ok then "ok " else "FAIL ") name.
+transient_result : list string := ["1", "turn.log", "application", "error", "503", "yes", "service unavailable"].
+checks : list string := [
+  check "all model profiles can recover a terminal provider outage"
+    (forallb (fun p => continuable p transient_result) ["claude", "codex", "grok", "muse", "pi", "opencode"]),
+  check "shell is not treated as a coding agent" (negb (continuable "sh" transient_result)),
+  check "idle status is never nudged" (negb (continuable "codex" ["0", "log", "application", "idle", "503", "yes", "service unavailable"])),
+  check "machine crashes use crash recovery" (negb (continuable "codex" ["137", "log", "crash", "error", "503", "yes", "service unavailable"])),
+  check "timeouts are not provider errors" (negb (continuable "codex" ["124", "log", "timeout", "error", "503", "yes", "service unavailable"])),
+  check "transient error can be reported with zero process status" (continuable "pi" ["0", "log", "application", "error", "", "unknown", "connection reset by peer"]),
+  check "quota exhaustion is permanent" (negb (recoverable_error "429" "yes" "quota exhausted")),
+  check "billing failure is permanent" (negb (recoverable_error "429" "yes" "billing hard limit reached")),
+  check "invalid credentials override retry hints" (negb (recoverable_error "401" "yes" "service unavailable")),
+  check "explicit nonretryable error is respected" (negb (recoverable_error "503" "no" "service unavailable")),
+  check "context overflow is not a network issue" (negb (recoverable_error "400" "unknown" "context window exceeded")),
+  check "aborted session is not continued" (negb (continuable "pi" ["1", "log", "application", "aborted", "503", "yes", "service unavailable"])),
+  check "temporary rate limiting can retry" (recoverable_error "429" "unknown" "rate limit exceeded"),
+  check "unknown generic failure remains stopped" (negb (recoverable_error "" "unknown" "failed")),
+  check "continue prompt keeps the original request accessible" (contains "request.md" continue_prompt && contains "previous-turn.txt" continue_prompt)
+].
+main := Host.print_lines checks.

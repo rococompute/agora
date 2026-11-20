@@ -13,6 +13,8 @@ finished: yes"]),
   check "options can follow unknown flags" (seq (option_value "--goal" "" ["--repo", "x", "--goal", "g"]) "g"),
   check "missing option uses default" (seq (option_value "--goal" "fallback" ["--repo", "x"]) "fallback"),
   check "unsupported providers have no model invocation" (Nat.eqb (List.length (guest_args "sh")) 0),
+  check "pi uses structured one-shot output" (has "json" (guest_args "pi") && has "--no-session" (guest_args "pi")),
+  check "opencode uses headless run" (has "run" (guest_args "opencode") && has "--format" (guest_args "opencode")),
   check "one participant is a monopoly" (seq (participant_mode ["codex-1", "codex"]) "monopoly"),
   check "two participants are an oligopoly" (seq (participant_mode ["codex-1", "codex", "claude-1", "claude"]) "oligopoly"),
   check "three participants are an oligopoly" (seq (participant_mode ["a", "codex", "b", "claude", "c", "codex"]) "oligopoly")

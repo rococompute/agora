@@ -59,7 +59,8 @@ let facts root market role =
   let state=if Sys.file_exists p then
     let j=json(read p) in
     let c=Resources.condition p in
-    if c="running" then c else if List.mem_assoc "halt" (Yojson.Safe.Util.to_assoc j) then "halted" else c
+    if c="running" then c else if List.mem_assoc "halt" (Yojson.Safe.Util.to_assoc j) then "halted"
+    else if List.mem_assoc "transient" (Yojson.Safe.Util.to_assoc j) then "transient" else c
   else if role="inbox" then (if legacy_alive root market role then "running" else "crashed")
   else if String.starts_with ~prefix:"node-" role then
     (if legacy_alive root market role then "running" else "unmanaged") else "missing" in

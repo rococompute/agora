@@ -9,7 +9,7 @@ Fixpoint decimal (text : string) (acc : nat) : nat :=
   end.
 number (text : string) : nat := decimal text 0.
 repair_decision (state : string) (attempts due now : nat) : string :=
-  if has state ["crashed", "orphan", "missing"] then
+  if has state ["crashed", "orphan", "missing", "transient"] then
     if 5 <=? attempts then "exhausted" else if now <? due then "backoff" else "restart"
   else "leave".
 repair (market role : string) : bool :=

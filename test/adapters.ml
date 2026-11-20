@@ -37,6 +37,10 @@ let () =
     check "native process adapter executes" (plain.code=0 && plain.stdout="plain-process\n");
     Process.run ~cwd:work "/bin/sh" ["-c";"kill -TERM $$"] >>= fun killed ->
     check "native process adapter preserves termination status" (killed.code=143);
+    Process.run ~cwd:work ~capture_tail:true ~capture_limit:16 "/usr/bin/printf"
+      ["abcdefghijklmnopqrstuvwxyz-END"] >>= fun tailed ->
+    check "long agent output keeps a bounded tail without killing its process"
+      (tailed.code=0 && String.length tailed.stdout<=16 && String.ends_with ~suffix:"-END" tailed.stdout);
     Osh.eval shell "echo from-osh > result" >>= fun r ->
     if r.code<>0 then Printf.eprintf "OSH status=%d stdout=%S stderr=%S redirected=%S\n%!" r.code r.stdout r.stderr (read(work/"result"));
     check "actual OSH parser and redirection execute" (r.code=0 && String.trim(read(work/"result"))="from-osh");
@@ -80,4 +84,45 @@ let () =
     retired 100 >>= fun ()->
     check "supervisor retires backend descendants after child exit" true;
     Resources.stop root "one" "probe";
+    let event provider code output=Agent_events.decode ~provider ~code output in
+    let codex="{\"type\":\"turn.failed\",\"error\":{\"message\":\"503 Service unavailable\"}}\n" in
+    check "Codex terminal error is decoded" ((event "codex" 1 codex).status="503");
+    check "Codex's later successful turn clears a retry error"
+      ((event "codex" 0 (codex^"{\"type\":\"turn.completed\"}\n")).state="idle");
+    check "Claude structured execution error is decoded"
+      ((event "claude" 1 "{\"type\":\"result\",\"is_error\":true,\"errors\":[\"API Error: 503 unavailable\"]}\n").status="503");
+    let pi="{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"connection reset\"}}\n" in
+    check "Pi terminal error can accompany a zero exit" ((event "pi" 0 pi).state="error");
+    check "Pi tool errors are not provider failures"
+      ((event "pi" 1 "{\"type\":\"tool_execution_end\",\"isError\":true,\"result\":{\"text\":\"HTTP 503\"}}\n").state="idle");
+    check "Pi later successful message clears automatic retry failure"
+      ((event "pi" 0 (pi^"{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"stop\"}}\n")).state="idle");
+    check "Pi user abort is distinct from network failure"
+      ((event "pi" 1 (pi^"{\"type\":\"agent_settled\",\"aborted\":true}\n")).state="aborted");
+    let opencode="{\"type\":\"error\",\"error\":{\"name\":\"APIError\",\"data\":{\"message\":\"unavailable\",\"statusCode\":503,\"isRetryable\":false}}}\n" in
+    check "OpenCode error preserves explicit retryability"
+      ((event "opencode" 1 opencode).retryable="no" && (event "opencode" 1 opencode).status="503");
+    List.iter(fun provider->
+      check (provider^" prefixed failed-process diagnostic is decoded")
+        ((event provider 1 "\027[31mError: HTTP 503 Service unavailable\027[0m\n").status="503");
+      check (provider^" successful prose cannot trigger recovery")
+        ((event provider 0 "Error: HTTP 503 mentioned in task prose\n").state="idle")) ["grok";"muse"];
+    check "final terminal screen cannot override structured events"
+      ((event "codex" 0 ("{\"type\":\"turn.completed\"}\n----- screen (final) -----\n"^codex)).state="idle");
+    check "legacy diagnostic uses its final error, not an earlier tool failure"
+      ((event "muse" 1 "Error: HTTP 503 tool failed\nError: invalid syntax\n").status="");
+    let log=root/"runtime/one/participants/codex-1/turns/first/console.log" in
+    write log codex;
+    Store.workspace_set root "one" "codex-1" ~message:"partial failed turn"
+      [entry ".agora-worker/reply.json" "{\"draft\":true}";entry "progress.txt" "keep this work"] >>= fun _->
+    Continuation.record root "one" "codex-1" "request-one" log "503 unavailable" >>= fun ()->
+    check "continuation is bound to its original request"
+      (Continuation.pending root "one" "codex-1" "request-one"=["continue"] &&
+       Continuation.pending root "one" "codex-1" "request-two"=[]);
+    Store.workspace_get root "one" "codex-1" >>= fun (_,entries)->
+    check "network failure context is durable in Irmin"
+      (List.exists(fun(e:Snapshot.entry)->e.path=Continuation.context_path && Option.is_some e.data) entries);
+    check "continuation keeps work but requires a fresh reply"
+      (List.exists(fun(e:Snapshot.entry)->e.path="progress.txt") entries &&
+       not(List.exists(fun(e:Snapshot.entry)->e.path=".agora-worker/reply.json") entries));
     Printf.printf "PASS %d adapter assertions\n%!" !count;Lwt.return_unit))

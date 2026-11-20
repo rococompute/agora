@@ -5,7 +5,7 @@ let net root market = run root market/"net"
 let participant_pairs xs = List.map(fun x -> match String.split_on_char '=' x with
   | [name;provider] -> id name;
     if String.length name>32 then fail "participant names are limited to 32 characters";
-    if not(List.mem provider ["claude";"codex";"grok";"muse";"sh"]) then fail "unknown provider: %s" provider;
+    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"opencode";"sh"]) then fail "unknown provider: %s" provider;
     name,provider | _->fail "participant must be name=provider") xs
 let prepare root market pantheon kykeon repo goal ci pairs =
   id market;

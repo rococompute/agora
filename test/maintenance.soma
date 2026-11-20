@@ -5,6 +5,8 @@ checks : list string := [
   check "healthy process is left alone" (seq (repair_decision "running" 0 0 100) "leave"),
   check "clean exit is not restarted" (seq (repair_decision "clean" 0 0 100) "leave"),
   check "application halt is not restarted" (seq (repair_decision "halted" 0 0 100) "leave"),
+  check "explicit network failure can be continued" (seq (repair_decision "transient" 0 0 100) "restart"),
+  check "network continuation respects retry limit" (seq (repair_decision "transient" 5 0 100) "exhausted"),
   check "untracked legacy node is not guessed" (seq (repair_decision "unmanaged" 0 0 100) "leave"),
   check "crashed process is restarted" (seq (repair_decision "crashed" 0 0 100) "restart"),
   check "owned orphan is cleaned before replacement" (seq (repair_decision "orphan" 0 0 100) "restart"),

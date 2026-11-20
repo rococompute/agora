@@ -1,4 +1,4 @@
-Import agora_host core.policy.
+Import agora_host core.policy core.recovery.
 cat (a b : string) : string := Stdlib.Strings.String.append a b.
 
 (** Effects return observable success values. Sequencing matches on unit can
@@ -91,7 +91,18 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
     if 20 <=? List.length turns then output "participant turn budget exhausted (20)" else
     ask (["turn-record", market, participant, rid] ++ turns) (fun _ =>
     ask ["request-prepare", market, participant, rid] (fun _ =>
-    ask (["guest", market, participant] ++ guest_args provider) (fun result =>
+    ask ["continuation", market, participant, rid] (fun continuation =>
+    ask (["guest", market, participant] ++ agent_args provider
+      (if has "continue" continuation then continue_prompt else request_prompt)) (fun result =>
+    if continuable provider result then
+      match result with _ :: log :: _ :: _ :: _ :: _ :: reason :: [] =>
+        ask ["worker-transient", market, participant, rid, log, reason]
+          (fun _ => fail "network/provider failure; pending request retained for service continuation")
+      | _ => fail "invalid continuation result" end
+    else if terminal_error result then
+      ask ["worker-halt", market, participant, "terminal agent error"]
+        (fun _ => fail "agent stopped with an error that cannot be continued automatically")
+    else
     match result with
     | "0" :: _ :: "application" :: _ => match call ["request-submit", market, participant, rid, kind] with
         | "ok" :: _ => work f market participant provider
@@ -103,7 +114,7 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
         (fun _ => work f market participant provider)
       else ask ["worker-halt", market, participant, "guest application failed"]
         (fun _ => fail "Kykeon answer turn failed; no answer was submitted")
-    end))))
+    end)))))
   | _ => fail "invalid inbox request" end)) end.
 Fixpoint find_provider (name : string) (members : list string) : string :=
   match members with a :: provider :: rest => if seq name a then provider else find_provider name rest | _ => "" end.
