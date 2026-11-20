@@ -86,3 +86,48 @@ and preserving a completed guest checkpoint during request preparation:
 Both suites stop their markets and maintenance processes in cleanup. No model
 calls were made. Fixture logs and earlier unsuccessful attempts are retained
 locally under the ignored `.agora/` directory.
+
+## Network-failure continuations
+
+The continuation implementation is Agora-only. It uses Kykeon's existing
+workspace protocol and profile launcher; it does not modify the concurrent
+Pi/OpenCode work in the Kykeon checkout or change Pantheon/Soma sources.
+
+The expanded adapter suite passes 47 assertions. New checks cover terminal
+events for Claude, Codex, Pi and OpenCode, failed-process diagnostics for Grok
+and Muse, automatic-retry success, user cancellation, ordinary tool failures,
+idle prose mentioning network errors, terminal screen duplication, final-error
+selection and durable request-bound context. They also verify that checkpointed
+work is kept while a failed turn's draft reply must be rewritten, and that long
+raw output uses bounded memory without terminating the guest.
+
+There are 44 kernel-checked policy examples across `test/policy.soma`,
+`test/maintenance.soma` and `test/recovery.soma`. Recovery examples cover all
+six profiles, idle exclusion, VM-crash/application-timeout separation,
+temporary rate limits, HTTP-less connection/DNS failures, quota/billing/auth
+errors, explicit nonretryable responses, cancellation and unknown failures.
+
+`python3 test/continuation.py` passed 32 assertions on the final recovery path.
+It uses real native Pantheon monopoly markets, authenticated inboxes, Irmin and
+Kykeon/HVF shell guests. Fixture-only provider shims emit the six protocols'
+terminal failure records; **no real model CLI or provider is called**. Each
+profile receives Continue on its original request, restores files and previous
+output, retains its healthy coordinator, and receives no further nudge after
+successful/idle output. Separate cases verify permanent quota failure and a
+live quiet agent remain untouched.
+
+Report: `.agora/continuation-1795155291476814000/report.json`.
+The existing 21-assertion runtime suite also passed:
+`.agora/validation-1795155432294270000/report.json`.
+The 17-assertion native/VM crash regression passed as well:
+`.agora/maintenance-1795155888519508000/report.json`. Its VM fixture now follows
+the actually elected leader after the initial draw, rather than assuming the
+first participant was selected, and accepts a replacement that has already
+finished its short fixture turn.
+
+These tests certify the recovery machinery against synthetic errors and
+actual VMs, not live retries against all six providers. Continuation restores
+the task from its original request, checkpoint and at most 128 KiB of prior
+output; it is a fresh headless invocation rather than restoration of each
+CLI's native conversation database. All fixtures are local, ignored by Git,
+and stopped in cleanup.

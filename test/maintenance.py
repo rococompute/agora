@@ -6,6 +6,7 @@ Preserves fixtures, receipts and restart evidence under .agora/maintenance-*.
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import shlex
 import subprocess
@@ -47,10 +48,10 @@ def wait(predicate, timeout=25):
 def receipt(role):
     return json.loads((runtime / "processes" / f"{role}.json").read_text())
 
-def replaced(role, old):
+def replaced(role, old, *, running=True):
     try:
         current = receipt(role)
-        return current["pid"] > 1 and current["pid"] != old and "child" in current and current["state"] == "running"
+        return current["pid"] > 1 and current["pid"] != old and "child" in current and (not running or current["state"] == "running")
     except (FileNotFoundError, KeyError):
         return False
 
@@ -133,7 +134,7 @@ try:
         # stop/start. Crash maintenance never invokes that full setup path.
         active_market = "vm-calc"
         cli("market", "create", active_market, "--repo", seed, "--goal", goal,
-            "--participant", "sh-1=codex", "--participant", "sh-2=sh")
+            "--participant", "sh-1=codex", "--participant", "sh-2=codex")
         runtime = directory / "state/runtime" / active_market
         config_path = runtime / "launch.json"
         config = json.loads(config_path.read_text())
@@ -159,16 +160,27 @@ try:
         started = True
         cli("market", "start", active_market)
         before = snapshot()
-        worker = receipt("worker-sh-1")["pid"]
+        selected = {}
+        def leader_selected():
+            status = cli("status", active_market).stdout
+            match = re.search(r"^height \d+\s+term \d+\s+leader (\S+)", status, re.MULTILINE)
+            if match and match.group(1) in ("sh-1", "sh-2"):
+                selected["participant"] = match.group(1)
+                return True
+            return False
+        wait(leader_selected)
+        participant = selected["participant"]
+        worker_role = "worker-" + participant
+        worker = receipt(worker_role)["pid"]
 
         def contains(path, text):
-            result = cli("workspace", "read", active_market, "sh-1", path, ok=False)
+            result = cli("workspace", "read", active_market, participant, path, ok=False)
             return result.returncode == 0 and result.stdout.strip() == text
 
         wait(lambda: contains("recovered.txt", "checkpoint"), timeout=180)
-        guest = receipt("guest-sh-1")
+        guest = receipt("guest-" + participant)
         os.killpg(guest["pid"], signal.SIGKILL)
-        wait(lambda: replaced("worker-sh-1", worker), timeout=40)
+        wait(lambda: replaced(worker_role, worker, running=False), timeout=40)
         check("VM crash restarts its worker without restarting coordinators", snapshot() == before)
         wait(lambda: contains("resumed.txt", "resumed"), timeout=180)
         check("replacement VM restores the claimed request's Irmin checkpoint", contains("recovered.txt", "checkpoint"))

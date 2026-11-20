@@ -18,6 +18,10 @@ checks : list string := [
   check "context overflow is not a network issue" (negb (recoverable_error "400" "unknown" "context window exceeded")),
   check "aborted session is not continued" (negb (continuable "pi" ["1", "log", "application", "aborted", "503", "yes", "service unavailable"])),
   check "temporary rate limiting can retry" (recoverable_error "429" "unknown" "rate limit exceeded"),
+  check "network-only diagnostics need no HTTP response"
+    (forallb (fun message => recoverable_error "" "unknown" message)
+      ["unable to connect", "connection error", "connection was reset", "eai_again",
+       "temporary failure in name resolution", "socket connection was closed unexpectedly", "failed to fetch"]),
   check "unknown generic failure remains stopped" (negb (recoverable_error "" "unknown" "failed")),
   check "continue prompt keeps the original request accessible" (contains "request.md" continue_prompt && contains "previous-turn.txt" continue_prompt)
 ].

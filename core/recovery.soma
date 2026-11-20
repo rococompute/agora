@@ -14,8 +14,10 @@ recoverable_error (status retryable message : string) : bool :=
   let client_error := has status ["400", "401", "402", "403", "404", "405", "413", "422"] in
   negb permanent && negb client_error && negb (seq retryable "no") &&
   (has status ["408", "425", "429", "500", "502", "503", "504", "529"] ||
-    mentions ["econnreset", "etimedout", "econnrefused", "connection reset", "connection refused", "socket hang up",
-      "fetch failed", "error sending request", "network error", "network connection", "temporarily unavailable", "service unavailable",
+    mentions ["econnreset", "etimedout", "econnrefused", "eai_again", "connection reset", "connection was reset",
+      "connection refused", "connection error", "connection timeout", "unable to connect", "socket hang up",
+      "socket connection was closed unexpectedly", "temporary failure in name resolution",
+      "fetch failed", "failed to fetch", "error sending request", "network error", "network request failed", "network connection", "temporarily unavailable", "service unavailable",
       "overloaded", "stream disconnected", "stream terminated", "connection closed", "stream ended unexpectedly",
       "request timed out", "connection timed out"] message).
 continuable (provider : string) (result : list string) : bool :=

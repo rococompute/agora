@@ -70,7 +70,7 @@ new source snapshot. IDs are lowercase letters, digits and hyphens.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
-providers: `claude`, `codex`, `grok`, `muse`, and model-free `sh`; Pantheon needs
+providers: `claude`, `codex`, `grok`, `muse`, `pi`, `opencode`, and model-free `sh`; Pantheon needs
 at least one participant. A single participant is a **monopoly**, responsible
 for contributions, self-review, checks and merging until done. For example,
 add only `--participant codex-1=codex` when creating a market.
@@ -83,9 +83,11 @@ policy. Names have a 32-character limit.
 service. It makes no model calls. Model workers are bounded to **20 guest turns
 per participant**, persisted across worker restarts; Pantheon also has its own
 50-call node budget. A guest turn has a 240-second application timeout. A
-failed answer never becomes an automatic approval; its worker stops and leaves
-the request unanswered. A patch guest that exits unsuccessfully is honestly
-skipped. Invalid replies or submission errors stop the worker and are logged. Inspect
+failed answer never becomes an automatic approval. Explicit terminal agent
+errors stop the worker; an ordinary unsuccessful patch turn can be honestly
+skipped. Recognized transient network failures retain the request for the
+maintenance service's continuation path below. Invalid replies or submission
+errors stop the worker and are logged. Inspect
 `.agora/runtime/ID/logs/` and `participants/NAME/turns/*/console.log` for errors.
 
 ## Crash maintenance service
@@ -123,6 +125,37 @@ after an unknown exit; stop/start them to enable recorded supervision.
 The daemon is opt-in; `market start` alone does not launch it. Use the same
 `AGORA_HOME` and working directory for service and market commands. Stop a
 foreground `service run` with Ctrl-C.
+
+### Continue after a terminal network failure
+
+With maintenance running, all six coding-agent profiles can receive a bounded
+**Continue** after an explicit network/provider error terminates their turn.
+Claude, Codex, Pi and OpenCode use structured terminal events. Grok and Muse
+use the final error diagnostic together with an unsuccessful process exit.
+Normal completion, idle output, quiet live processes, tool errors and a
+provider SDK's own in-progress retries are left alone. Silence is never a
+signal to send Continue.
+
+The service recognizes temporary provider HTTP failures and connection/stream
+errors. Authentication, billing/quota exhaustion, cancellation, context limits,
+explicit nonretryable responses and unknown failures do not receive Continue. A guest's
+240-second application timeout is not classified as a provider network error.
+
+Recovery boots a **new headless invocation** of the same coding-agent profile
+for the same still-open Pantheon request. It restores the checkpointed files
+and supplies the original request plus recent prior output in the private
+`.agora-worker/previous-turn.txt` (capped at 128 KiB). This restores task context;
+it does not restore a CLI's native conversation/session database. Pi uses JSON
+one-shot mode; OpenCode uses headless `run --format json`. Their Kykeon payloads
+must be installed using Kykeon's profile instructions.
+
+The continued agent must write a fresh reply. Draft replies from a failed turn
+remain in Irmin history but are removed from the resumed working snapshot.
+Retries share the existing **five automatic replacements per role** limit and
+the **20 guest turns per participant** budget; neither is reset by restarting
+maintenance. Temporary rate limiting can retry, while exhausted credits cannot.
+Continuation metadata is retained in
+`runtime/ID/participants/NAME/continuation.json`, with the original turn logs.
 
 `AGORA_HOME` selects another private state directory (default `$PWD/.agora`).
 Different markets have separate chains, coordinator directories, workspace
@@ -188,6 +221,7 @@ SOMA_OCAML_SWITCH="$PWD" soma test --full test/policy.soma
 python3 test/runtime.py
 python3 test/maintenance.py          # native process crash/recovery
 python3 test/maintenance.py --vm     # also kills/restores a real shell VM
+python3 test/continuation.py         # six agent protocols, synthetic network failures
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
@@ -202,6 +236,10 @@ maintenance policy examples. The maintenance integration verifies individual
 recovery, orphan cleanup, daemon restart and intentional shutdown. Its optional
 VM case uses a test-only provider shim that boots real shell unikernels with
 zero model calls. Logs and reports remain under `.agora/maintenance-*`.
+The continuation suite also uses actual shell VMs with fixture-only provider
+shims. It checks all six terminal-error formats, request/context preservation,
+healthy coordinators, successful/idle output, permanent errors and a quiet live
+agent. Reports remain under `.agora/continuation-*`; it makes no model calls.
 
 Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
 [Kykeon](https://github.com/rococompute/kykeon),
