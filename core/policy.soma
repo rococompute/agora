@@ -9,6 +9,10 @@ Fixpoint option_value (name fallback : string) (args : list string) : string :=
   | _ => fallback
   end.
 has (name : string) (args : list string) : bool := existsb (seq name) args.
+(** The members effect returns alternating names and providers. *)
+participant_mode (members : list string) : string :=
+  let n := List.length members / 2 in
+  if n =? 1 then "monopoly" else if (n =? 2) || (n =? 3) then "oligopoly" else "market".
 Fixpoint finish_tail (text : string) : bool :=
   match text with
   | Stdlib.Strings.String.EmptyString => false

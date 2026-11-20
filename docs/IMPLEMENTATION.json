@@ -10,11 +10,12 @@
   ],
   "validation": {
     "adapter_assertions": 21,
-    "kernel_checked_policy_examples": 9,
+    "kernel_checked_policy_examples": 12,
     "runtime_assertions": 21,
     "model_calls": 0,
     "runtime_report": ".agora/validation-1795141894978923000/report.json",
-    "live_model_market_completed": false
+    "live_model_market_completed": false,
+    "monopoly_lifecycle_smoke": ".agora/monopoly-smoke-1795151295636637000"
   },
   "milestones": [
     "Version-pinned OCaml dependency and OSH source integration",

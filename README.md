@@ -71,7 +71,10 @@ new source snapshot. IDs are lowercase letters, digits and hyphens.
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
 providers: `claude`, `codex`, `grok`, `muse`, and model-free `sh`; Pantheon needs
-at least two distinct participants. Two/three-node markets require every
+at least one participant. A single participant is a **monopoly**, responsible
+for contributions, self-review, checks and merging until done. For example,
+add only `--participant codex-1=codex` when creating a market.
+Two/three-node markets are **oligopolies** and require every
 validator online. Two-node merges use leader review; three-node merges also
 require one independent attestor. Four or more retain Pantheon's BFT quorum
 policy. Names have a 32-character limit.
@@ -156,7 +159,7 @@ a `finally` block. It does not certify a completed live model coding market.
 
 `scripts/check` runs the build, adapters and Soma policy checks together;
 `scripts/check --runtime` also boots the integration test. The validated
-prototype passed 21 adapter assertions, nine kernel-checked policy examples
+prototype passed 21 adapter assertions, 12 kernel-checked policy examples
 and 21 runtime assertions.
 
 Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),

@@ -30,9 +30,10 @@ are preserved in `vendor/osh`.
 Irmin versions and no-change checkpoint evidence, cross-workspace separation,
 actual OSH parsing/execution, status propagation, stdin and restricted reads.
 
-`soma test --full test/policy.soma` kernel-checks nine pure policy examples
+`soma test --full test/policy.soma` kernel-checks 12 pure policy examples
 through `test/policy.exp`: current completion versus stale/conflicting views,
-finish marker boundaries, option lookup, and provider invocation selection.
+finish marker boundaries, option lookup, provider invocation selection and
+monopoly/oligopoly mode classification.
 
 `python3 test/runtime.py` builds fresh model-free fixture repositories and
 starts two independent real Pantheon networks. It checks port reservations,
@@ -54,6 +55,6 @@ Agora's noninteractive guest turns into null initial stdin. A subsequent
 check exposed Irmin's normal omission of unchanged commits; checkpoint commits
 now explicitly retain no-change command evidence as well.
 
-Completed verification: 21 adapter assertions, nine kernel policy examples,
+Completed verification: 21 adapter assertions, 12 kernel policy examples,
 21 real runtime assertions. The successful local report is
 `.agora/validation-1795141894978923000/report.json`; test state remains ignored.

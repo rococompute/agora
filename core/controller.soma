@@ -67,7 +67,8 @@ create (market : string) (flags : list string) : bool :=
   ask ["get", "config"] (fun tools => match tools with
   | pantheon :: kykeon :: [] =>
     ask (["prepare", market, pantheon, kykeon, repo, goal, ci] ++ members) (fun source =>
-    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared"] ++ source)))
+    ask ["members", market] (fun roster =>
+    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster)] ++ source))))
   | _ => fail "run ./agora init first" end).
 
 (** A bounded turn counter is persisted before launching a guest. Restarting
@@ -104,9 +105,10 @@ worker (market participant : string) : bool :=
 
 status (market : string) : bool :=
   ask ["get", "markets", market] (fun state =>
-  if show ([market] ++ state) then
+  ask ["members", market] (fun roster =>
+  if show ([market, participant_mode roster] ++ state) then
   ask ["process-status", market] (fun processes =>
-  if show processes then ask ["observe", market] (fun observation => show observation) else false) else false).
+  if show processes then ask ["observe", market] (fun observation => show observation) else false) else false)).
 Fixpoint statuses (markets : list string) : bool :=
   match markets with [] => true | m :: rest => if status m then statuses rest else false end.
 Fixpoint watch (fuel : nat) (market : string) : bool :=

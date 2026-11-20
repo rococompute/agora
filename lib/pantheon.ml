@@ -11,7 +11,7 @@ let prepare root market pantheon kykeon repo goal ci pairs =
   id market;
   let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
   let participants=participant_pairs pairs in
-  if List.length participants<2 then fail "Pantheon requires at least two participants";
+  if participants=[] then fail "Pantheon requires at least one participant";
   let names=List.map fst participants in
   if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
   let dir=run root market in

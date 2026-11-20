@@ -12,6 +12,9 @@ finished: yes"]),
   check "prose mentioning completion is not terminal" (negb (finished ["available", "not finished: yet"])),
   check "options can follow unknown flags" (seq (option_value "--goal" "" ["--repo", "x", "--goal", "g"]) "g"),
   check "missing option uses default" (seq (option_value "--goal" "fallback" ["--repo", "x"]) "fallback"),
-  check "unsupported providers have no model invocation" (Nat.eqb (List.length (guest_args "sh")) 0)
+  check "unsupported providers have no model invocation" (Nat.eqb (List.length (guest_args "sh")) 0),
+  check "one participant is a monopoly" (seq (participant_mode ["codex-1", "codex"]) "monopoly"),
+  check "two participants are an oligopoly" (seq (participant_mode ["codex-1", "codex", "claude-1", "claude"]) "oligopoly"),
+  check "three participants are an oligopoly" (seq (participant_mode ["a", "codex", "b", "claude", "c", "codex"]) "oligopoly")
 ].
 main := Host.print_lines checks.
