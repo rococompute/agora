@@ -160,5 +160,5 @@ dispatch (args : list string) : bool :=
       ask ["guest", market, participant, "-c", script] (fun result => match result with
         "0" :: logs => show logs | _ => report (Stdlib.Strings.String.concat " " result) end))
   | ["worker", market, participant] => worker market participant
-  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] | market start ID [--no-agents] | market stop ID | service start/status/stop/run | service once [ID] | status [ID] | watch ID | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
+  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] | market start ID [--no-agents] | market stop ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
   end.
