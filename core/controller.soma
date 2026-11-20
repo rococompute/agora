@@ -1,0 +1,131 @@
+Import agora_host core.policy.
+cat (a b : string) : string := Stdlib.Strings.String.append a b.
+
+fail (message : string) : bool :=
+  report (cat "agora: " message).
+bind (result : list string) (next : list string -> bool) : bool :=
+  match result with
+  | "ok" :: values => next values
+  | "error" :: why :: _ => fail why
+  | _ => fail "invalid adapter response"
+  end.
+ask (args : list string) (next : list string -> bool) : bool := bind (call args) next.
+Fixpoint show (lines : list string) : bool :=
+  match lines with [] => true | line :: rest => if output line then show rest else false end.
+Fixpoint each_stop (market : string) (roles : list string) : bool :=
+  match roles with [] => true | role :: rest =>
+    ask ["process-stop", market, role] (fun _ => each_stop market rest) end.
+stop (market : string) : bool :=
+  ask ["processes", market] (fun roles =>
+  if each_stop market roles then
+  ask ["nodes-stop", market] (fun _ =>
+  ask ["put", market, "stopped"] (fun _ => output (cat market ": stopped"))) else false).
+
+Fixpoint wait_ready (fuel : nat) (market : string) : bool :=
+  match call ["service-ready", market] with
+  | "ok" :: _ => true
+  | _ => match fuel with O => fail "workspace service failed to start; inspect logs or stop the market"
+    | S f => ask ["sleep"] (fun _ => wait_ready f market) end
+  end.
+Fixpoint start_workers (market : string) (members : list string) : bool :=
+  match members with
+  | name :: provider :: rest =>
+    if seq provider "sh" then start_workers market rest else
+    ask ["worker-start", market, name] (fun _ => start_workers market rest)
+  | _ => true end.
+start (market : string) (flags : list string) : bool :=
+  ask ["get", "markets", market] (fun state =>
+  if has "running" state || has "starting" state then fail "market already started; stop it before restarting" else
+  ask ["put", market, "starting"] (fun _ =>
+  ask ["service-start", market] (fun _ =>
+  if wait_ready 10 market then
+  ask ["nodes-start", market] (fun _ =>
+  ask ["members", market] (fun members =>
+  if (if has "--no-agents" flags then true else start_workers market members) then
+  ask ["put", market, "running"] (fun _ => output (cat market ": running")) else false)) else false))).
+
+defaults : list string := ["claude-1=claude", "claude-2=claude", "codex-1=codex", "codex-2=codex"].
+Fixpoint participants (args : list string) : list string :=
+  match args with
+  | "--participant" :: value :: rest => value :: participants rest
+  | _ :: rest => participants rest
+  | [] => [] end.
+create (market : string) (flags : list string) : bool :=
+  let repo := option_value "--repo" "" flags in
+  let goal := option_value "--goal" "" flags in
+  let ci := option_value "--ci" "" flags in
+  let members := match participants flags with [] => defaults | xs => xs end in
+  if seq repo "" || seq goal "" then fail "create requires --repo PATH --goal FILE" else
+  ask ["get", "config"] (fun tools => match tools with
+  | pantheon :: kykeon :: [] =>
+    ask (["prepare", market, pantheon, kykeon, repo, goal, ci] ++ members) (fun source =>
+    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared"] ++ source)))
+  | _ => fail "run ./agora init first" end).
+
+(** A bounded turn counter is persisted before launching a guest. Restarting
+    a worker cannot reset its model budget. Failures never fabricate approvals.
+    Pantheon's inbox remains the validator for all answers and patches. *)
+Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
+  match fuel with O => output "worker polling limit reached" | S f =>
+  ask ["observe", market] (fun observation =>
+  if finished observation then output "Pantheon committed market completion" else
+  ask ["wait", market, participant] (fun request => match request with
+  | [] => ask ["sleep"] (fun _ => work f market participant provider)
+  | rid :: kind :: _ =>
+    ask ["get", "turns", market, participant] (fun turns =>
+    if 20 <=? List.length turns then output "participant turn budget exhausted (20)" else
+    ask (["turn-record", market, participant, rid] ++ turns) (fun _ =>
+    ask ["request-prepare", market, participant, rid] (fun _ =>
+    ask (["guest", market, participant] ++ guest_args provider) (fun result =>
+    match result with
+    | "0" :: _ => ask ["request-submit", market, participant, rid, kind]
+        (fun _ => work f market participant provider)
+    | _ => if seq kind "patch" then
+        ask ["request-skip", market, participant, rid, "Kykeon turn failed; inspect the participant turn log"]
+        (fun _ => work f market participant provider)
+      else fail "Kykeon answer turn failed; no answer was submitted"
+    end))))
+  | _ => fail "invalid inbox request" end)) end.
+Fixpoint find_provider (name : string) (members : list string) : string :=
+  match members with a :: provider :: rest => if seq name a then provider else find_provider name rest | _ => "" end.
+worker (market participant : string) : bool :=
+  ask ["members", market] (fun members =>
+  let provider := find_provider participant members in
+  if seq provider "" || seq provider "sh" then fail "participant has no model worker" else
+  work 100000 market participant provider).
+
+status (market : string) : bool :=
+  ask ["get", "markets", market] (fun state =>
+  if show ([market] ++ state) then
+  ask ["observe", market] (fun observation => show observation) else false).
+Fixpoint statuses (markets : list string) : bool :=
+  match markets with [] => true | m :: rest => if status m then statuses rest else false end.
+Fixpoint watch (fuel : nat) (market : string) : bool :=
+  match fuel with O => true | S f => ask ["observe", market] (fun view =>
+    if show view then if finished view then true else ask ["sleep"] (fun _ => watch f market) else false) end.
+
+dispatch (args : list string) : bool :=
+  match args with
+  | "init" :: flags => ask ["defaults"] (fun tools => match tools with
+      p :: k :: [] => ask ["config-set", option_value "--pantheon" p flags, option_value "--kykeon" k flags]
+        (fun _ => output "Agora initialized") | _ => fail "missing tool paths" end)
+  | "market" :: "create" :: market :: flags => create market flags
+  | "market" :: "start" :: market :: flags => start market flags
+  | ["market", "stop", market] => stop market
+  | ["status", market] => status market
+  | ["status"] => ask ["markets"] statuses
+  | ["watch", market] => watch 100000 market
+  | ["workspace", "history", market, participant] => ask ["history", market, participant] show
+  | ["workspace", "files", market, participant] => ask ["files", market, participant] show
+  | ["workspace", "read", market, participant, path] => ask ["read", market, participant, path] show
+  | ["workspace", "shell", market, participant, command] =>
+      ask ["shell", market, participant, command] (fun result => match result with
+        "0" :: lines => show lines | _ => report (Stdlib.Strings.String.concat " " result) end)
+  | ["participant", "exec", market, participant, script] =>
+      ask ["members", market] (fun members =>
+      if negb (seq (find_provider participant members) "sh") then fail "manual exec requires a sh participant" else
+      ask ["guest", market, participant, "-c", script] (fun result => match result with
+        "0" :: logs => show logs | _ => report (Stdlib.Strings.String.concat " " result) end))
+  | ["worker", market, participant] => worker market participant
+  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] | market start ID [--no-agents] | market stop ID | status [ID] | watch ID | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
+  end.

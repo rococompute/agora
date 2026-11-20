@@ -1,0 +1,16 @@
+Import core.policy.
+Require Soma.Host.
+check (name : string) (ok : bool) : string :=
+  Stdlib.Strings.String.append (if ok then "ok " else "FAIL ") name.
+checks : list string := [
+  check "no status cannot finish" (negb (finished [])),
+  check "a working market continues" (negb (finished ["available", "height: 4"])),
+  check "only committed finish marker stops" (finished ["available", "finished: yes"]),
+  check "stale cached completion does not stop" (negb (finished ["stale", "finished: yes"])),
+  check "conflicting status cannot stop" (negb (finished ["conflict", "finished: yes"])),
+  check "prose mentioning completion is not terminal" (negb (finished ["available", "not finished: yet"])),
+  check "options can follow unknown flags" (seq (option_value "--goal" "" ["--repo", "x", "--goal", "g"]) "g"),
+  check "missing option uses default" (seq (option_value "--goal" "fallback" ["--repo", "x"]) "fallback"),
+  check "unsupported providers have no model invocation" (Nat.eqb (List.length (guest_args "sh")) 0)
+].
+main := Host.print_lines checks.

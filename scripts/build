@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$here"
+: "${SOMA:=../soma/_build/install/default/bin/soma}"
+opam exec --switch="$here" -- dune build
+opam exec --switch="$here" -- dune install --prefix="$here/_opam"
+export SOMA_OCAML_SWITCH="$here"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$here/.agora/build-cache}"
+"$SOMA" build main.soma

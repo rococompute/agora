@@ -6,6 +6,7 @@ let check name yes = if not yes then fail "FAIL %s" name;incr count;Printf.print
 let refused name f = try ignore(f());fail "FAIL %s accepted" name with Error _->incr count;Printf.printf "ok %s\n%!" name
 let entry path data = Snapshot.{path;mode=0o644;data=Some data}
 let () =
+  Unix.putenv "AGORA_HOST" (Unix.realpath(Filename.concat (Filename.dirname Sys.executable_name) "../bin/host.exe"));
   let root=Filename.temp_file "agora-adapters-" ".dir" in Sys.remove root;Unix.mkdir root 0o700;
   Fun.protect ~finally:(fun ()->rm_tree root) (fun () -> Lwt_main.run (
     let bytes="a\000b\255\n" in

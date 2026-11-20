@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export AGORA_SOURCE="$here"
+export AGORA_HOST="$here/_build/default/bin/host.exe"
+export AGORA_CONTROLLER="$here/main.exe"
+exec "$AGORA_CONTROLLER" "$@"

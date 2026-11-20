@@ -2,9 +2,15 @@ open Util
 open Lwt.Infix
 type result = { code:int; stdout:string; stderr:string }
 let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -> 128+n
-let run ?(timeout=120.) ?(stdin="") ?env ~cwd prog args =
+let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?(on_spawn=(fun _ _->())) ~cwd prog args =
+  let owner=random_token() in
+  let prog,args=if group then
+    let host=match Sys.getenv_opt "AGORA_HOST" with Some p->p|None->fail "AGORA_HOST required for supervised commands" in
+    host,"supervise"::owner::prog::args else prog,args in
   let command = prog,Array.of_list (prog::args) in
-  Lwt_process.with_process_full ?env ~cwd ~timeout command (fun p ->
+  Lwt_process.with_process_full ?env ~cwd command (fun p ->
+    on_spawn p#pid owner;
+    Lwt.finalize(fun ()->Lwt_unix.with_timeout timeout (fun ()->
     let input = Lwt.catch (fun () -> Lwt_io.write p#stdin stdin >>= fun () -> Lwt_io.close p#stdin)
         (fun _ -> Lwt.return_unit) in
     let read channel =
@@ -15,7 +21,9 @@ let run ?(timeout=120.) ?(stdin="") ?env ~cwd prog args =
             (p#terminate; Lwt.fail (Error "process output exceeded 2 MiB"))
           else (Buffer.add_string b s; loop ()) in loop () in
     Lwt.both input (Lwt.both (read p#stdout) (read p#stderr)) >>= fun (_, (stdout,stderr)) ->
-    p#status >|= fun code -> {code=status code;stdout;stderr})
+    p#status >|= fun code -> {code=status code;stdout;stderr}))
+    (fun ()->if group then (try Unix.kill (-p#pid) Sys.sigkill with _->());
+      p#terminate;Lwt.return_unit))
 let checked ?timeout ?stdin ?env ~cwd prog args =
   run ?timeout ?stdin ?env ~cwd prog args >>= fun r ->
   if r.code=0 then Lwt.return r.stdout else Lwt.fail (Error (Printf.sprintf "%s exited %d: %s%s" prog r.code r.stderr r.stdout))

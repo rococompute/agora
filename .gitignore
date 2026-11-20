@@ -5,3 +5,14 @@ _opam/
 *.hvt
 __pycache__/
 .DS_Store
+.soma-cache/
+*.vo
+*.vos
+*.vok
+*.glob
+*.aux
+main.ml
+main.mli
+agora_host.cmi
+agora_host.cmx
+agora_host.o

@@ -1,0 +1,69 @@
+(* Foreign effects for the Soma controller. No market, scheduling or worker
+   decisions live here. Each call performs one named adapter operation. *)
+open Util
+open Lwt.Infix
+let root () =
+  let p=Option.value ~default:(Sys.getcwd()/".agora") (Sys.getenv_opt "AGORA_HOME") in
+  mkdir p;canonical p
+let source () = canonical(Option.value ~default:(Sys.getcwd()) (Sys.getenv_opt "AGORA_SOURCE"))
+let lock root f =
+  mkdir root;
+  let fd=Unix.openfile (root/"controller.lock") [Unix.O_CREAT;Unix.O_RDWR] 0o600 in
+  Unix.lockf fd Unix.F_LOCK 0;
+  Lwt.finalize f (fun ()->Unix.lockf fd Unix.F_ULOCK 0;Unix.close fd;Lwt.return_unit)
+let perform args =
+  let root=root() in
+  match args with
+  | ["defaults"] -> Lwt.return [canonical(source()/"../pantheon");canonical(source()/"../kykeon")]
+  | "get"::key -> Store.get root key >|= (function None->[]|Some v->Wire.decode v)
+  | "turn-record"::market::participant::turns ->
+    Store.set root ["turns";market;participant] (Wire.encode turns) >|= fun ()->[]
+  | "put"::key::values -> Store.set root ["markets";key] (Wire.encode values) >|= fun ()->[]
+  | ["config-set";p;k] ->
+    let p=canonical p and k=canonical k in
+    Store.set root ["config"] (Wire.encode[p;k]) >|= fun ()->[]
+  | ["markets"] -> Store.list root ["markets"]
+  | "prepare"::market::p::k::repo::goal::ci::members ->
+    lock root (fun ()->Pantheon.prepare root market p k repo goal ci members)
+  | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
+  | ["nodes-stop";m] -> Pantheon.stop root m >|= fun s->[s]
+  | ["observe";m] -> Pantheon.observe root m
+  | ["members";m] ->
+    let c=Resources.config root m in
+    Lwt.return(Yojson.Safe.Util.to_list(field "participants" c) |> List.concat_map(fun j->[string(field "name" j);string(field "provider" j)]))
+  | ["service-start";m] ->
+    let c=Resources.config root m in
+    Lwt.return[Resources.spawn root m "workspace" (Resources.host())
+      ["workspace-service";root;m;"0.0.0.0:"^string_of_int(int(field "rpc_port" c))]]
+  | ["service-ready";m] ->
+    let c=Resources.config root m in
+    let sock=Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Lwt.finalize(fun ()->Lwt_unix.connect sock (Unix.ADDR_INET(Unix.inet_addr_loopback,int(field "rpc_port" c))) >|= fun ()->[])
+      (fun ()->Lwt_unix.close sock)
+  | ["worker-start";m;p] -> id p;
+    Lwt.return[Resources.spawn root m ("worker-"^p) (Resources.controller()) ["worker";m;p]]
+  | ["processes";m] -> Lwt.return(Resources.processes root m)
+  | ["process-stop";m;role] -> Resources.stop root m role;Lwt.return []
+  | ["wait";m;p] -> Pantheon.wait root m p
+  | ["request-prepare";m;p;rid] -> Pantheon.request_workspace root m p rid >|= fun ()->[]
+  | ["request-submit";m;p;rid;kind] -> Pantheon.submit root m p rid kind >|= fun ()->[]
+  | ["request-skip";m;p;rid;why] -> Pantheon.http root m p "POST" ("/v1/skip/"^rid)
+      (json_text(`Assoc["why",str why])) >|= fun _->[]
+  | "guest"::m::p::args -> Kykeon.turn root m p args
+  | ["history";m;p] -> Store.history root m p >|= List.map(fun(h,msg)->h^" "^msg)
+  | ["files";m;p] -> Store.workspace_get root m p >|= fun(_,es)->List.map(fun e->e.Snapshot.path) es
+  | ["read";m;p;path] -> Store.workspace_get root m p >|= fun(_,es)->
+    (match List.find_opt(fun e->e.Snapshot.path=path) es with
+    | Some {data=Some s;_}->[s]|_->fail "workspace file not found")
+  | ["shell";m;p;command] ->
+    Store.workspace_get root m p >>= fun (_,entries) ->
+    let work=Workspaces.worktree root m p in Workspaces.replace_worktree work entries;
+    Osh.eval (Osh.session work) command >>= fun result ->
+    Store.workspace_set root m p ~message:"OSH interactive command" (Workspaces.read_snapshot work)
+    >|= fun _->[string_of_int result.code;result.stdout;result.stderr]
+  | ["sleep"] -> Lwt_unix.sleep 1. >|= fun ()->[]
+  | _ -> fail "unknown adapter operation"
+let call args =
+  try "ok"::Lwt_main.run(perform args) with
+  | Error why -> ["error";why]
+  | e -> ["error";Printexc.to_string e]

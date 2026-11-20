@@ -1,0 +1,130 @@
+open Util
+open Lwt.Infix
+let run root market = Resources.runtime root market
+let net root market = run root market/"net"
+let participant_pairs xs = List.map(fun x -> match String.split_on_char '=' x with
+  | [name;provider] -> id name;
+    if String.length name>32 then fail "participant names are limited to 32 characters";
+    if not(List.mem provider ["claude";"codex";"grok";"muse";"sh"]) then fail "unknown provider: %s" provider;
+    name,provider | _->fail "participant must be name=provider") xs
+let prepare root market pantheon kykeon repo goal ci pairs =
+  id market;
+  let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
+  let participants=participant_pairs pairs in
+  if List.length participants<4 then fail "Pantheon requires at least four participants";
+  let names=List.map fst participants in
+  if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
+  let dir=run root market in
+  if Sys.file_exists dir then fail "market runtime already exists; choose a new id";
+  mkdir dir;
+  let node= pantheon/"main.exe" in
+  if not(Sys.file_exists node && Sys.file_exists(kykeon/"unikernel/dist/agent.hvt")) then fail "build Pantheon and Kykeon first";
+  let source=dir/"seed" in
+  Process.checked ~cwd:dir "git" ["clone";"--no-hardlinks";"--quiet";repo;source] >>= fun _ ->
+  Process.checked ~cwd:source "git" ["rev-parse";"HEAD"] >>= fun commit ->
+  let entries=Snapshot.read_directory ~exclude:[".git"] source in
+  if List.exists(fun e->String.starts_with ~prefix:".agora-worker" e.Snapshot.path) entries then fail ".agora-worker is reserved for Agora transport";
+  write (dir/"GOAL.md") (read goal);
+  let gateway=Option.value ~default:"192.168.105.1" (Sys.getenv_opt "KYKEON_GATEWAY") in
+  let selected=Resources.ports root 2 in
+  let rpc,inbox=match selected with [a;b]->a,b|_->assert false in
+  let base=Resources.base_port root (List.length participants) in
+  write(dir/"ports.json") (json_text(`Assoc["base",`Int base;"count",`Int(List.length participants);
+    "extra",`List(List.map(fun p->`Int p) selected)]));
+  let env=Process.environment["PANTHEON",node] in
+  Process.checked ~env ~cwd:dir "sh" [pantheon/"integrations/standalone/pantheon-standalone";"init";net root market;
+    "--repo";"project="^source;"--agents";String.concat " " (List.map fst participants);
+    "--base-port";string_of_int base;"--block-ms";"1000";"--param";"finish=1";"--param";"max_merges=1";
+    "--param";"term_blocks=3600";"--param";"stall_blocks=1800";"--param";"attest_window=3600"] >>= fun _ ->
+  Lwt_list.iter_s(fun (name,_) ->
+    mkdir(dir/"participants"/name);
+    let token=random_token() in write(dir/"participants"/name/"workspace-token") token;
+    Store.workspace_set root market name ~message:("initial source "^String.trim commit) entries >|= fun _->()) participants >>= fun () ->
+  let caps=List.map(fun(name,_)->`Assoc["name",str name;"sha256",str(sha(read(dir/"participants"/name/"workspace-token")))]) participants in
+  write(dir/"capabilities.json") (json_text(`List caps));
+  let helper=Resources.host() in
+  write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check \"$2\" \"$3\"\n");Unix.chmod(dir/"ci-runner") 0o755;
+  let launch=`Assoc["pantheon",str pantheon;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
+    "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
+    "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
+  write(dir/"launch.json") (json_text launch);
+  Lwt.return [String.trim commit]
+let start root market =
+  let c=Resources.config root market and dir=run root market in
+  let pantheon=string(field "pantheon" c) and node=string(field "node" c) in
+  let ci=string(field "ci" c) in
+  let args=[pantheon/"integrations/standalone/pantheon-standalone";"up";net root market;
+    "--inbox";"127.0.0.1:"^string_of_int(int(field "inbox_port" c));"--";
+    "--goal";dir/"GOAL.md";"--bid-window";"120";"--listen";"127.0.0.1";
+    "--deny";"GOAL.md";"--deny";".agora-worker";"--max-llm-calls";"50"] @
+    (if ci="" then [] else ["--ci-repo";"project";ci;"--ci-sandbox";dir/"ci-runner"]) in
+  Process.checked ~timeout:60. ~env:(Process.environment["PANTHEON",node]) ~cwd:dir "sh" args
+let stop root market =
+  let c=Resources.config root market in
+  Process.checked ~timeout:40. ~env:(Process.environment["PANTHEON",string(field "node" c)]) ~cwd:(run root market)
+    "sh" [string(field "pantheon" c)/"integrations/standalone/pantheon-standalone";"down";net root market]
+let observe root market =
+  let c=Resources.config root market in
+  Process.checked ~cwd:(run root market) "python3"
+    [string(field "pantheon" c)/"integrations/cmux/events.py";net root market;"--state";".agora";
+     "--status-view";"--status-output";run root market/"observed-status.txt"] >|= fun output ->
+  let j=json output in
+  let state=string(field "state" j) in
+  let file=field "file" j in
+  let text=match file with `String p when Sys.file_exists p->read p|_->"" in
+  [state;text]
+let http root market participant method_ path body =
+  let c=Resources.config root market in
+  let token=String.trim(read(net root market/".standalone"/participant/"token")) in
+  let url="http://127.0.0.1:"^string_of_int(int(field "inbox_port" c))^path in
+  Process.run ~timeout:65. ~stdin:body ~cwd:(run root market) "curl"
+    (["--silent";"--show-error";"--fail-with-body";"--max-time";"60";"-H";"Authorization: Bearer "^token;
+      "-H";"Content-Type: application/json";"-X";method_] @ (if method_="POST" then ["--data-binary";"@-"] else []) @ [url]) >>= fun r ->
+  if r.code<>0 then Lwt.fail(Error("Pantheon inbox request failed: "^r.stderr^r.stdout)) else Lwt.return(json r.stdout)
+let wait root market participant =
+  http root market participant "GET" "/v1/wait?seconds=1" "" >|= fun j ->
+  match field "id" j with `Null->[]|`String rid ->
+    write(run root market/"participants"/participant/"request.json") (json_text j);
+    [rid;string(field "kind" j);string(field "prompt" j)]|_->fail "invalid request id"
+let request_workspace root market participant rid =
+  id participant;
+  if rid="" || not(String.for_all(fun c -> (c>='0' && c<='9') || (c>='a' && c<='f') || c='-') rid) then fail "invalid request id";
+  let request=net root market/".standalone"/participant/"inbox"/rid in
+  if not(Sys.file_exists(request/"prompt.txt")) then fail "request expired";
+  let kind=String.trim(read(request/"kind")) in
+  let source=if kind="patch" then canonical(String.trim(read(request/"worktree")))
+    else net root market/participant/"repos/project" in
+  let entries=Snapshot.read_directory ~exclude:[".git"] source in
+  let work=Workspaces.worktree root market participant in
+  if Sys.file_exists work then rm_tree work;
+  Snapshot.materialize work entries;
+  Process.checked ~cwd:work "git" ["init";"--quiet"] >>= fun _ ->
+  Process.checked ~cwd:work "git" ["add";"-A"] >>= fun _ ->
+  Process.checked ~cwd:work "git" ["-c";"user.name=Agora";"-c";"user.email=agora@localhost";"-c";"commit.gpgsign=false";
+    "commit";"--allow-empty";"--quiet";"-m";"Pantheon request base"] >>= fun _ ->
+  Process.checked ~cwd:work "git" ["rev-parse";"HEAD"] >>= fun base ->
+  write(run root market/"participants"/participant/"base") (String.trim base);
+  let prompt=read(request/"prompt.txt") in
+  let transport="\n\nAGORA DELIVERY: You are running inside Kykeon. Your project is /home/agent/work. "^
+    "Do not perform the HTTP delivery steps above; Agora handles them. Commands not built into Kykeon are delegated "^
+    "to Agora using OSH in a confined, network-disabled workspace. Shell syntax is limited. "^
+    (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "
+     else "Inspect the files as needed and write exactly the JSON answer requested above ")^
+    "to .agora-worker/reply.json. Do not commit, push or alter .git. Do not include Markdown fences.\n" in
+  let entries=entries@[Snapshot.{path=".agora-worker";mode=0o700;data=None};
+    Snapshot.{path=".agora-worker/request.md";mode=0o600;data=Some(prompt^transport)}] in
+  Workspaces.reset root market participant entries ("Pantheon request "^rid) >|= fun _ -> ()
+let submit root market participant rid kind =
+  Store.workspace_get root market participant >>= fun (_,entries) ->
+  let reply=match List.find_opt(fun e->e.Snapshot.path=".agora-worker/reply.json") entries with
+    | Some {data=Some data;_} -> json data | _->fail "guest did not write its request reply" in
+  ignore(Yojson.Safe.Util.to_assoc reply);
+  if kind="answer" then http root market participant "POST" ("/v1/reply/"^rid) (json_text reply) >|= fun _ -> () else
+  let work=Workspaces.worktree root market participant in
+  Workspaces.replace_worktree work entries;
+  Process.checked ~cwd:work "git" ["add";"-A";"--";".";":(exclude).agora-worker"] >>= fun _ ->
+  let base=String.trim(read(run root market/"participants"/participant/"base")) in
+  Process.checked ~cwd:work "git" ["diff";"--cached";base;"--";".";":(exclude).agora-worker"] >>= fun diff ->
+  if String.trim diff="" then fail "guest supplied no patch";
+  let body=`Assoc["title",field "title" reply;"note",field "note" reply;"diff",str diff] in
+  http root market participant "POST" ("/v1/done/"^rid) (json_text body) >|= fun _ -> ()

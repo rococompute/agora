@@ -1,0 +1,6 @@
+OCaml Library "agora.runtime".
+call : list string -> list string.
+arguments : unit -> list string.
+output : string -> bool.
+report : string -> bool.
+quit : bool -> unit.

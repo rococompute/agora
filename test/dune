@@ -1,3 +1,4 @@
 (test
  (name adapters)
+ (deps ../bin/host.exe)
  (libraries agora_runtime lwt.unix))

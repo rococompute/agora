@@ -28,7 +28,7 @@ let exec s ?(stdin="") (e:O.exec) =
                "GIT_CONFIG_NOSYSTEM=1";"GIT_CONFIG_GLOBAL=/dev/null";"GIT_TERMINAL_PROMPT=0";"GIT_ALLOW_PROTOCOL=file"|] in
   let profile = sandbox_profile s.root scratch in
   (* sh only installs resource limits and execs the argv OSH already parsed. *)
-  Process.run ~timeout:120. ~stdin ~env ~cwd:s.cwd "/usr/bin/sandbox-exec"
+  Process.run ~group:true ~timeout:120. ~stdin ~env ~cwd:s.cwd "/usr/bin/sandbox-exec"
     ("-p"::profile::"/bin/sh"::"-c"::"ulimit -t 60; ulimit -f 65536; exec \"$@\""::"agora-exec"::prog::e.arguments) >>= fun r ->
   (match e.output with
    | None -> Lwt.return r

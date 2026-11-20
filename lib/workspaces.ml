@@ -36,7 +36,7 @@ let serve root market listen =
     | Some p -> p | None -> fail "unknown workspace capability" in
   let handle _ (ic,oc) =
     Lwt.catch(fun () ->
-      Wire.receive ic >>= fun fields ->
+      Lwt_unix.with_timeout 10. (fun () -> Wire.receive ic) >>= fun fields ->
       let op,token,args=match fields with op::token::args->op,token,args|_->fail "malformed workspace request" in
       let p=authenticated token in
       Lwt_mutex.with_lock p.lock (fun () -> match op,args with

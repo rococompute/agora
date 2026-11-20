@@ -1,6 +1,10 @@
 open Agora_runtime
 let () =
   try match Array.to_list Sys.argv with
+  | _::"supervise"::_owner::program::args ->
+    ignore(Unix.setsid());
+    let pid=Unix.create_process program (Array.of_list(program::args)) Unix.stdin Unix.stdout Unix.stderr in
+    let _,status=Unix.waitpid [] pid in exit(Process.status status)
   | _::"workspace-service"::root::market::listen::[] -> Lwt_main.run(Workspaces.serve root market listen)
   | _::"check"::checkout::command::[] ->
     let temp=Filename.temp_file "agora-check-" ".dir" in Sys.remove temp;Unix.mkdir temp 0o700;
