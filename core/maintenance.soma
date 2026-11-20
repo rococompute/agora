@@ -1,0 +1,66 @@
+Import agora_host core.policy core.controller.
+
+(** A crash service, not a scheduler. Retry reservations survive daemon
+    restarts and are consumed before attempting any process launch. *)
+Fixpoint decimal (text : string) (acc : nat) : nat :=
+  match text with
+  | Stdlib.Strings.String.EmptyString => acc
+  | Stdlib.Strings.String.String c rest => decimal rest (acc * 10 + (Ascii.nat_of_ascii c - 48))
+  end.
+number (text : string) : nat := decimal text 0.
+repair_decision (state : string) (attempts due now : nat) : string :=
+  if has state ["crashed", "orphan", "missing"] then
+    if 5 <=? attempts then "exhausted" else if now <? due then "backoff" else "restart"
+  else "leave".
+repair (market role : string) : bool :=
+  ask ["maintenance-facts", market, role] (fun facts => match facts with
+  | state :: count :: due :: now :: [] =>
+    let attempts := number count in
+    if seq (repair_decision state attempts (number due) (number now)) "restart" then
+      let next := S attempts in
+      ask ["maintenance-reserve", market, role, to_string next, to_string (number now + Nat.pow 2 next)] (fun _ =>
+      if output (cat (cat market (cat ": restarting " role)) (cat " (attempt " (cat (to_string next) "/5)"))) then
+      ask ["maintenance-restart", market, role] (fun _ =>
+        if seq role "workspace" then wait_ready 10 market else true) else false)
+    else true
+  | _ => fail "invalid maintenance facts" end).
+Fixpoint repair_roles (market : string) (roles : list string) : bool :=
+  match roles with [] => true | role :: rest =>
+    let result := repair market role in
+    if result then repair_roles market rest else
+      if output (cat market (cat ": repair failed for " role)) then repair_roles market rest else false
+  end.
+reconcile_locked (market : string) : bool :=
+  ask ["get", "markets", market] (fun state =>
+  if has "running" state then
+    ask ["observe", market] (fun view =>
+    if finished view then ask ["put", market, "finished"] (fun _ => output (cat market ": finished")) else
+    ask ["maintenance-roles", market] (repair_roles market))
+  else true).
+reconcile (market : string) : bool :=
+  ask ["lifecycle-lock", market] (fun state =>
+  if has "locked" state then
+    let result := reconcile_locked market in
+    ask ["lifecycle-unlock", market] (fun _ => result)
+  else true).
+Fixpoint reconcile_all (markets : list string) : bool :=
+  match markets with [] => true | m :: rest =>
+    let result := reconcile m in
+    if result then reconcile_all rest else
+      if output (cat m ": maintenance pass failed; retrying on next pass") then reconcile_all rest else false
+  end.
+Fixpoint maintain (fuel : nat) : bool :=
+  match fuel with O => true | S f =>
+    ask ["maintenance-heartbeat"] (fun _ =>
+    ask ["markets"] (fun markets =>
+    if reconcile_all markets then ask ["sleep"] (fun _ => maintain f) else false)) end.
+service_dispatch (args : list string) : bool :=
+  match args with
+  | ["service", "start"] => ask ["maintenance-start"] (fun _ => output "Agora maintenance service started")
+  | ["service", "stop"] => ask ["maintenance-stop"] (fun _ => output "Agora maintenance service stopped")
+  | ["service", "status"] => ask ["maintenance-status"] show
+  | ["service", "once"] => ask ["markets"] reconcile_all
+  | ["service", "once", market] => reconcile market
+  | ["service", "run"] => ask ["maintenance-lock"] (fun state =>
+      if has "locked" state then maintain 1000000000 else fail "maintenance service is already running")
+  | _ => dispatch args end.

@@ -9,4 +9,5 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$here/.agora/build-cache}"
 scripts/build
 opam exec --switch="$here" -- dune runtest
 "$SOMA" test --full test/policy.soma
+"$SOMA" test --full test/maintenance.soma
 if [ "${1:-}" = --runtime ]; then python3 test/runtime.py; fi

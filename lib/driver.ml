@@ -14,6 +14,21 @@ let lock root f =
 let perform args =
   let root=root() in
   match args with
+  | ["lifecycle-lock";m] -> Lwt.return[if Maintenance.acquire(Maintenance.market_lock root m) then "locked" else "busy"]
+  | ["lifecycle-unlock";m] -> Maintenance.release(Maintenance.market_lock root m);Lwt.return []
+  | ["maintenance-lock"] -> Lwt.return[if Maintenance.acquire(Maintenance.service_lock root) then "locked" else "busy"]
+  | ["maintenance-start"] -> Lwt.return[Maintenance.start root]
+  | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
+  | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
+  | ["maintenance-heartbeat"] -> Maintenance.heartbeat root;Lwt.return []
+  | ["maintenance-roles";m] -> Lwt.return(Maintenance.roles root m)
+  | ["maintenance-facts";m;role] -> Lwt.return(Maintenance.facts root m role)
+  | ["maintenance-reserve";m;role;count;due] -> Maintenance.reserve root m role count due;Lwt.return []
+  | ["maintenance-restart";m;role] -> Lwt.return[Maintenance.restart root m role]
+  | ["worker-halt";m;p;reason] -> Maintenance.halt root m p reason;Lwt.return []
+  | ["worker-lease";m;p] -> id p;
+    if not(Maintenance.acquire(Resources.runtime root m/"participants"/p/"worker.lock")) then fail "participant already has a model worker";
+    Lwt.return []
   | ["defaults"] -> Lwt.return [canonical(source()/"../pantheon");canonical(source()/"../kykeon")]
   | "get"::key -> Store.get root key >|= (function None->[]|Some v->Wire.decode v)
   | "turn-record"::market::participant::turns ->

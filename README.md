@@ -88,6 +88,42 @@ the request unanswered. A patch guest that exits unsuccessfully is honestly
 skipped. Invalid replies or submission errors stop the worker and are logged. Inspect
 `.agora/runtime/ID/logs/` and `participants/NAME/turns/*/console.log` for errors.
 
+## Crash maintenance service
+
+```sh
+./agora service start               # background; monitors this AGORA_HOME
+./agora service status
+./agora service stop                # stops maintenance, leaves markets running
+```
+
+`service run` runs in the foreground; `service once [ID]` performs one pass.
+The Soma service monitors markets marked `running` and repairs individual
+crashed native coordinators, workspace/inbox services, and model workers.
+A crashed Kykeon VM causes its worker to stop; maintenance replaces the worker
+and boots a new VM for its still-open request, restoring the latest Irmin
+checkpoint. Healthy peers keep running. Node homes, keys, chain, repositories,
+capabilities and the persisted 20-turn participant budget are retained.
+
+Clean exits, application-error halts, exhausted workers, intentional market
+stops and currently committed market completion are not restarted. Failures
+have exponential backoff and at most **five automatic replacements per role**,
+persisted across maintenance restarts in `runtime/ID/restarts/`. Inspect those
+records and `service.log` when a process remains stopped. The limit is not
+automatically reset by restarting maintenance. Start/stop operations and repairs
+share a per-market lifecycle lock; only one maintenance daemon may run per
+state directory.
+
+This service recovers processes and VM crashes. It does not detect hangs or
+restart the host OS. Agora and Pantheon coordinators remain native processes;
+Kykeon guests remain per-turn unikernels. As with all guest restarts, writes
+after the latest checkpoint can be lost. Older markets without coordinator
+exit receipts are observed while healthy but not automatically relaunched
+after an unknown exit; stop/start them to enable recorded supervision.
+
+The daemon is opt-in; `market start` alone does not launch it. Use the same
+`AGORA_HOME` and working directory for service and market commands. Stop a
+foreground `service run` with Ctrl-C.
+
 `AGORA_HOME` selects another private state directory (default `$PWD/.agora`).
 Different markets have separate chains, coordinator directories, workspace
 branches, capabilities, and logically reserved ports. Port reservations are
@@ -150,6 +186,8 @@ this prototype's host CI must not be used to certify memory-size bids.
 opam exec --switch="$PWD" -- dune runtest
 SOMA_OCAML_SWITCH="$PWD" soma test --full test/policy.soma
 python3 test/runtime.py
+python3 test/maintenance.py          # native process crash/recovery
+python3 test/maintenance.py --vm     # also kills/restores a real shell VM
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
@@ -159,8 +197,11 @@ a `finally` block. It does not certify a completed live model coding market.
 
 `scripts/check` runs the build, adapters and Soma policy checks together;
 `scripts/check --runtime` also boots the integration test. The validated
-prototype passed 21 adapter assertions, 12 kernel-checked policy examples
-and 21 runtime assertions.
+prototype includes process ownership/exit checks and separate kernel-checked
+maintenance policy examples. The maintenance integration verifies individual
+recovery, orphan cleanup, daemon restart and intentional shutdown. Its optional
+VM case uses a test-only provider shim that boots real shell unikernels with
+zero model calls. Logs and reports remain under `.agora/maintenance-*`.
 
 Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
 [Kykeon](https://github.com/rococompute/kykeon),

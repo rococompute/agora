@@ -7,11 +7,12 @@ let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -
   128 + Option.value ~default:0 (List.assoc_opt n
     [Sys.sighup,1;Sys.sigint,2;Sys.sigquit,3;Sys.sigill,4;Sys.sigabrt,6;
      Sys.sigfpe,8;Sys.sigkill,9;Sys.sigsegv,11;Sys.sigpipe,13;Sys.sigalrm,14;Sys.sigterm,15])
-let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
+let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
   let owner=random_token() in
+  Option.iter(fun(path,metadata)->Resources.pending path owner prog args metadata) receipt;
   let prog,args=if group then
     let host=match Sys.getenv_opt "AGORA_HOST" with Some p->p|None->fail "AGORA_HOST required for supervised commands" in
-    host,"supervise"::owner::prog::args else prog,args in
+    host,["supervise";owner] @ (match receipt with None->[]|Some(path,_)->["--receipt";path]) @ (prog::args) else prog,args in
   let command = prog,Array.of_list (prog::args) in
   Lwt_process.with_process_full ?env ~cwd command (fun p ->
     on_spawn p#pid owner;

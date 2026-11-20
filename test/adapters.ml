@@ -44,4 +44,28 @@ let () =
     let outside=root/"outside-secret" in write outside "not-readable";
     Osh.argv shell ~stdin:"" ["cat";outside] >>= fun r -> check "command cannot read outside its workspace" (r.code<>0 && not(String.contains r.stdout '-'));
     Osh.argv shell ~stdin:"stdin preserved" ["cat"] >>= fun r -> check "argv adapter preserves stdin" (r.code=0 && r.stdout="stdin preserved");
+    let lock=root/"lifecycle.lock" in
+    check "lifecycle lock excludes a second operation" (Maintenance.acquire lock && not(Maintenance.acquire lock));
+    Maintenance.release lock;
+    check "lifecycle lock can be reacquired" (Maintenance.acquire lock);Maintenance.release lock;
+    let receipt=Resources.process_path root "one" "probe" in
+    let rec until fuel predicate =
+      if predicate() then Lwt.return_unit else if fuel=0 then Lwt.fail(Error "process receipt timeout")
+      else Lwt_unix.sleep 0.05 >>= fun ()->until(fuel-1) predicate in
+    ignore(Resources.spawn root "one" "probe" "/bin/sleep" ["60"]);
+    check "spawn publishes its PID before returning" (int(field "pid" (json(read receipt)))>1);
+    Lwt.finalize (fun ()->
+      until 100 (fun ()->List.mem_assoc "child" (Yojson.Safe.Util.to_assoc(json(read receipt)))) >>= fun ()->
+      let j=json(read receipt) in
+      check "supervisor records ownership and child PID" (Resources.owner_alive j && Resources.child_alive j);
+      Resources.update receipt "stale-owner" ["code",`Int 0];
+      check "stale generation cannot overwrite receipts" (not(List.mem_assoc "code" (Yojson.Safe.Util.to_assoc(json(read receipt)))));
+      Unix.kill (int(field "child" j)) Sys.sigkill;
+      until 100 (fun ()->Resources.condition receipt="crashed") >>= fun ()->
+      check "crashed child records exit status" (int(field "code" (json(read receipt)))=137);
+      Lwt.return_unit) (fun ()->Resources.stop root "one" "probe";Lwt.return_unit) >>= fun ()->
+    ignore(Resources.spawn root "one" "probe" "/usr/bin/true" []);
+    until 100 (fun ()->Resources.condition receipt="clean") >>= fun ()->
+    check "fast normal exit keeps its receipt" (int(field "code" (json(read receipt)))=0);
+    Resources.stop root "one" "probe";
     Printf.printf "PASS %d adapter assertions\n%!" !count;Lwt.return_unit))

@@ -31,9 +31,15 @@ let turn root market participant args =
     let rec append offset=if offset<Bytes.length bytes then
       let n=Unix.write fd bytes offset (Bytes.length bytes-offset) in
       if n=0 then fail "short console log write" else append(offset+n) in append 0 in
-  let on_spawn pid owner=write receipt (json_text(`Assoc["pid",`Int pid;"owner",str owner;
-    "role",str("guest-"^participant);"log",str(run/"console.log")])) in
   Lwt.finalize(fun ()->
-    Process.run ~group:true ~on_spawn ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
-    [string_of_int r.code;log])
+    Lwt.catch (fun ()->
+    Process.run ~group:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
+      ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
+    let text=read log in
+    let contains needle=let n=String.length needle in
+      let rec loop i=i+n<=String.length text && (String.sub text i n=needle || loop(i+1)) in loop 0 in
+    let outcome=if contains "agent exited with status " then "application"
+      else if contains "timeout after " then "timeout" else "crash" in
+    [string_of_int r.code;log;outcome])
+    (function Lwt_unix.Timeout->Lwt.return["124";log;"timeout"]|e->Lwt.fail e))
     (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;Lwt.return_unit))

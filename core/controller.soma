@@ -13,6 +13,12 @@ bind (result : list string) (next : list string -> bool) : bool :=
   | _ => fail "invalid adapter response"
   end.
 ask (args : list string) (next : list string -> bool) : bool := bind (call args) next.
+with_market (market : string) (body : unit -> bool) : bool :=
+  ask ["lifecycle-lock", market] (fun state =>
+  if has "locked" state then
+    let result := body tt in
+    ask ["lifecycle-unlock", market] (fun _ => result)
+  else fail "market lifecycle is busy; retry shortly").
 Fixpoint show (lines : list string) : bool :=
   match lines with [] => true | line :: rest => if output line then show rest else false end.
 Fixpoint each_stop (market : string) (roles : list string) : bool :=
@@ -87,21 +93,26 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
     ask ["request-prepare", market, participant, rid] (fun _ =>
     ask (["guest", market, participant] ++ guest_args provider) (fun result =>
     match result with
-    | "0" :: _ => ask ["request-submit", market, participant, rid, kind]
-        (fun _ => work f market participant provider)
+    | "0" :: _ :: "application" :: _ => match call ["request-submit", market, participant, rid, kind] with
+        | "ok" :: _ => work f market participant provider
+        | result => ask ["worker-halt", market, participant, "request submission failed"]
+          (fun _ => bind result (fun _ => false)) end
+    | _ :: _ :: "crash" :: _ => fail "Kykeon VM crashed; request and checkpoints retained for maintenance recovery"
     | _ => if seq kind "patch" then
         ask ["request-skip", market, participant, rid, "Kykeon turn failed; inspect the participant turn log"]
         (fun _ => work f market participant provider)
-      else fail "Kykeon answer turn failed; no answer was submitted"
+      else ask ["worker-halt", market, participant, "guest application failed"]
+        (fun _ => fail "Kykeon answer turn failed; no answer was submitted")
     end))))
   | _ => fail "invalid inbox request" end)) end.
 Fixpoint find_provider (name : string) (members : list string) : string :=
   match members with a :: provider :: rest => if seq name a then provider else find_provider name rest | _ => "" end.
 worker (market participant : string) : bool :=
+  ask ["worker-lease", market, participant] (fun _ =>
   ask ["members", market] (fun members =>
   let provider := find_provider participant members in
   if seq provider "" || seq provider "sh" then fail "participant has no model worker" else
-  work 100000 market participant provider).
+  work 100000 market participant provider)).
 
 status (market : string) : bool :=
   ask ["get", "markets", market] (fun state =>
@@ -121,8 +132,8 @@ dispatch (args : list string) : bool :=
       p :: k :: [] => ask ["config-set", option_value "--pantheon" p flags, option_value "--kykeon" k flags]
         (fun _ => output "Agora initialized") | _ => fail "missing tool paths" end)
   | "market" :: "create" :: market :: flags => create market flags
-  | "market" :: "start" :: market :: flags => start market flags
-  | ["market", "stop", market] => stop market
+  | "market" :: "start" :: market :: flags => with_market market (fun _ => start market flags)
+  | ["market", "stop", market] => with_market market (fun _ => stop market)
   | ["status", market] => status market
   | ["status"] => ask ["markets"] statuses
   | ["watch", market] => watch 100000 market

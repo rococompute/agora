@@ -1,0 +1,3 @@
+Example maintenance_examples_pass :
+  forallb (fun line => seq (Stdlib.Strings.String.substring 0 3 line) "ok ") checks = true.
+Proof. computed. Qed.

@@ -1,0 +1,18 @@
+Import core.policy core.controller core.maintenance.
+Require Soma.Host.
+check (name : string) (ok : bool) : string := cat (if ok then "ok " else "FAIL ") name.
+checks : list string := [
+  check "healthy process is left alone" (seq (repair_decision "running" 0 0 100) "leave"),
+  check "clean exit is not restarted" (seq (repair_decision "clean" 0 0 100) "leave"),
+  check "application halt is not restarted" (seq (repair_decision "halted" 0 0 100) "leave"),
+  check "untracked legacy node is not guessed" (seq (repair_decision "unmanaged" 0 0 100) "leave"),
+  check "crashed process is restarted" (seq (repair_decision "crashed" 0 0 100) "restart"),
+  check "owned orphan is cleaned before replacement" (seq (repair_decision "orphan" 0 0 100) "restart"),
+  check "missing infrastructure is restarted" (seq (repair_decision "missing" 0 0 100) "restart"),
+  check "retry waits for due time" (seq (repair_decision "crashed" 1 102 101) "backoff"),
+  check "retry resumes at due time" (seq (repair_decision "crashed" 1 102 102) "restart"),
+  check "persistent attempt budget stops crash loops" (seq (repair_decision "crashed" 5 0 100) "exhausted"),
+  check "healthy process does not consume attempt budget" (seq (repair_decision "running" 5 0 100) "leave"),
+  check "decimal state parses correctly" (number "12345" =? 12345)
+].
+main := Host.print_lines checks.

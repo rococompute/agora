@@ -1,2 +1,2 @@
-Import agora_host core.controller.
-main := quit (dispatch (arguments tt)).
+Import agora_host core.maintenance.
+main := quit (service_dispatch (arguments tt)).
