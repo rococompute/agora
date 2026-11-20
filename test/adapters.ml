@@ -68,4 +68,16 @@ let () =
     until 100 (fun ()->Resources.condition receipt="clean") >>= fun ()->
     check "fast normal exit keeps its receipt" (int(field "code" (json(read receipt)))=0);
     Resources.stop root "one" "probe";
+    let orphan=root/"backend.pid" in
+    ignore(Resources.spawn root "one" "probe" "/bin/sh"
+      ["-c";"sleep 60 & echo $! > "^Filename.quote orphan^"; exit 7"]);
+    until 100 (fun ()->Resources.condition receipt="crashed") >>= fun ()->
+    let rec retired fuel =
+      Process.run ~cwd:root "/bin/ps" ["-p";String.trim(read orphan);"-o";"stat="] >>= fun r->
+      if r.code<>0 || String.starts_with ~prefix:"Z" (String.trim r.stdout) then Lwt.return_unit
+      else if fuel=0 then Lwt.fail(Error "backend survived its supervisor")
+      else Lwt_unix.sleep 0.05 >>= fun ()->retired(fuel-1) in
+    retired 100 >>= fun ()->
+    check "supervisor retires backend descendants after child exit" true;
+    Resources.stop root "one" "probe";
     Printf.printf "PASS %d adapter assertions\n%!" !count;Lwt.return_unit))

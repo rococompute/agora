@@ -15,6 +15,8 @@ let () =
         | rid::"answer"::_ -> Lwt.return(name,rid)
         | _ -> find rest in
     find members >>= fun (participant,rid) ->
+    Pantheon.wait root market participant >>= fun recovered ->
+    if List.hd recovered<>rid then fail "claimed request was stranded after a worker restart";
     Pantheon.request_workspace root market participant rid >>= fun () ->
     Store.workspace_get root market participant >>= fun (_,entries) ->
     if not(List.exists(fun e->e.Snapshot.path=".agora-worker/request.md") entries) then fail "missing request prompt";
@@ -22,6 +24,10 @@ let () =
       "repo",str "project";"context",`List[str "README.md"]]) in
     Kykeon.turn root market participant ["-c";"printf '%s' "^Filename.quote reply^" > .agora-worker/reply.json"] >>= fun result ->
     if List.hd result<>"0" then fail "fixture guest failed: %s" (String.concat " " result);
+    Pantheon.request_workspace root market participant rid >>= fun ()->
+    Store.workspace_get root market participant >>= fun (_,recovered) ->
+    if not(List.exists(fun e->e.Snapshot.path=".agora-worker/reply.json" && e.Snapshot.data=Some reply) recovered)
+    then fail "request recovery discarded its Irmin checkpoint";
     Pantheon.submit root market participant rid "answer" >>= fun () ->
     let rec patch fuel =
       let rec scan = function

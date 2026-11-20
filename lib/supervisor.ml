@@ -13,4 +13,8 @@ let run owner receipt program args =
     Process.status(wait())
   with e->prerr_endline(Printexc.to_string e);127 in
   record ["state",str "exited";"code",`Int code;"at",`Float(now())];
+  (* Backends can outlive a killed native child. Retire this owned group
+     before releasing its supervisor; guest VMs have their own groups. *)
+  Sys.set_signal Sys.sigterm Sys.Signal_ignore;
+  (try Unix.kill (-Unix.getpid()) Sys.sigterm with _->());
   exit code

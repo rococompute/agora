@@ -12,9 +12,9 @@ This avoids changing the concurrently developed Soma checkout or depending
 on its working tree. Future Soma API changes may require Agora adjustments.
 
 Pantheon source baseline:
-`27713f83bd1646fb40ac55515635bd67f5bab52b`.
+`e9f3b54c0e05e134e85e3175b7384f9f1b6125cf`.
 Tested `main.exe` SHA-256:
-`d1a467cfc4b3522f8c13a6d210aa358e03ec47202283c5a619c35ef2c96764e6`.
+`11689f361615f35a660cf491d92e9c7ecc20c889014713f84ca5597b58c2cc29`.
 Agora does not modify Pantheon.
 
 Kykeon requires the generic optional workspace transport plus the
@@ -55,6 +55,34 @@ Agora's noninteractive guest turns into null initial stdin. A subsequent
 check exposed Irmin's normal omission of unchanged commits; checkpoint commits
 now explicitly retain no-change command evidence as well.
 
-Completed verification: 21 adapter assertions, 12 kernel policy examples,
-21 real runtime assertions. The successful local report is
+Initial prototype verification: 21 adapter assertions, 12 kernel policy examples,
+21 real runtime assertions. The original successful local report is
 `.agora/validation-1795141894978923000/report.json`; test state remains ignored.
+
+## Crash maintenance service
+
+The service adds 12 kernel-checked maintenance examples (24 policy examples
+in total). They cover healthy processes, clean exits, application halts,
+untracked legacy nodes, crashes, orphans, missing infrastructure, cooldowns
+and the persistent five-replacement limit. The expanded adapter suite passes
+29 assertions, including supervisor ownership, fast-exit receipts, stale
+generation protection, startup registration and backend-descendant cleanup.
+
+`python3 test/maintenance.py --vm` passed 17 assertions using two real native
+Pantheon networks and actual Kykeon/HVF shell guests. It kills a coordinator,
+workspace server, inbox server, coordinator supervisor, and VM process group;
+checks individual recovery and preservation of healthy PIDs, keys and Irmin
+workspaces; restarts the daemon; verifies retry accounting persists; and
+checks intentional market stops are not resurrected. The VM case restores a
+claimed request and its checkpoint after replacing its worker. A fixture-only
+provider shim runs shell guests, never a model or a canned market approval.
+
+Successful crash-test report:
+`.agora/maintenance-1795153951095133000/report.json`.
+The original runtime regression also passed all 21 assertions after these
+changes, including additional inbox checks for recovering a claimed request
+and preserving a completed guest checkpoint during request preparation:
+`.agora/validation-1795154056087586000/report.json`.
+Both suites stop their markets and maintenance processes in cleanup. No model
+calls were made. Fixture logs and earlier unsuccessful attempts are retained
+locally under the ignored `.agora/` directory.
