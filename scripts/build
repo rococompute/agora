@@ -7,4 +7,15 @@ opam exec --switch="$here" -- dune build
 opam exec --switch="$here" -- dune install --prefix="$here/_opam"
 export SOMA_OCAML_SWITCH="$here"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$here/.agora/build-cache}"
-"$SOMA" build main.soma
+# Publish through a fresh inode: an in-place linker write can invalidate the
+# executable mappings of a running maintenance daemon or participant worker.
+# Keep a stable staging output so Soma can still reuse its build receipts.
+build_stage="$here/.agora/native-build"
+mkdir -p "$build_stage"
+"$SOMA" build main.soma -o "$build_stage/main.vo"
+if ! cmp -s "$build_stage/main.exe" "$here/main.exe"; then
+  published=$(mktemp "$here/.agora/main-publish.XXXXXX")
+  trap 'rm -f "$published"' EXIT
+  cp -p "$build_stage/main.exe" "$published"
+  mv -f "$published" "$here/main.exe"
+fi
