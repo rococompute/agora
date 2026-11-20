@@ -1,7 +1,8 @@
 (* A viewer follows files only; closing it cannot stop a worker or VM. *)
 open Util
-let read_logs root market participant cursor =
+let read_logs ?(stream="all") root market participant cursor =
   id participant;
+  if not(List.mem stream ["all";"agent";"node"]) then fail "unknown log stream";
   let config=Resources.config root market in
   let members=Yojson.Safe.Util.to_list(field "participants" config) in
   if not(List.exists(fun p->string(field "name" p)=participant) members) then fail "unknown participant";
@@ -16,7 +17,8 @@ let read_logs root market participant cursor =
     |> List.sort(fun(a,_)(b,_)->Float.compare b a) |> function []->[]|(_,p)::_->[p] in
   let old=if cursor="" then [] else Yojson.Safe.Util.to_assoc(json cursor) in
   let buffer=Buffer.create 1024 in
-  let next=List.filter Sys.file_exists (worker::node::guest) |> List.map(fun path->
+  let paths=match stream with "agent"->worker::guest|"node"->[node]|_->worker::node::guest in
+  let next=List.filter Sys.file_exists paths |> List.map(fun path->
     let stat=Unix.stat path in
     let previous=List.assoc_opt path old in
     let offset=match previous with

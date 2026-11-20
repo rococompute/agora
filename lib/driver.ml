@@ -22,6 +22,8 @@ let perform args =
   | ["catalog";disposition] -> Catalog.snapshot root disposition >|= fun j->[json_text j]
   | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
   | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)
+  | ["logs-read";m;p;stream;cursor] -> Lwt.return(Observation.read_logs ~stream root m p cursor)
+  | ["plan-refresh";m] -> Pantheon.render_plan root m >|= fun ()->[]
   | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
   | ["maintenance-heartbeat"] -> Maintenance.heartbeat root;Lwt.return []

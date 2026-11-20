@@ -34,16 +34,28 @@ and an empty participant list rather than inventing a roster.
 worker, and latest guest output. Each viewer holds its own bounded cursor and
 reattaches when log files change; closing it has no market-lifecycle effect.
 These are read-only observers, not guest terminal input connections.
+The optional `--agent` stream omits coordinator logs; `--node` includes only
+the coordinator log. Both preserve independent bounded cursors and replacement
+handling. Legacy invocations continue to show the combined output.
+
+`runtime/ID/plan.md` is the market's live, plain-Markdown plan. Agora refreshes
+it with Pantheon's `pantheon-cmux render-plan --plain`, including for retained
+prepared/stopped markets, without launching nodes or requiring a mux frontend.
+The maintenance loop owns refresh; a rendering error never prevents node repair.
 
 C12 uses this interface from a background client after native session restore.
 Its window-local group/workspace bindings are independent of market state.
+Each market occupies one workspace: the native Markdown panel on the left
+half, and a two-row agent grid on the right, matching cmux's `layout_plan`.
+An agent area contains agent output first/selected, then its node output.
 Native observer descriptors reconnect restored panels; no saved shell command
 is used to launch a coding agent or recreate a market.
 
-Verification: `python3 test/desktop.py` passed 10 model-free checks, including
+Verification: `python3 test/desktop.py` passed 13 model-free checks, including
 six simultaneous ensure callers, identity reuse, capability omission, retained
-rosters, log following/replacement, observer closure and stopped-service reads.
-Report: `.agora/desktop-1795158147922507000/report.json`.
+rosters, plain-Markdown plan creation, separated agent/node streams,
+log following/replacement, observer closure and stopped-service reads.
+Report: `.agora/desktop-1795215689434525000/report.json`.
 The normal build/check passes 47 adapter assertions and 44 kernel policy
 examples. C12's contract/build and display-dependent validation are recorded
 in its `docs/agora-validation.md`.

@@ -7,6 +7,15 @@ let participant_pairs xs = List.map(fun x -> match String.split_on_char '=' x wi
     if String.length name>32 then fail "participant names are limited to 32 characters";
     if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"opencode";"sh"]) then fail "unknown provider: %s" provider;
     name,provider | _->fail "participant must be name=provider") xs
+let rendered_plans : (string, float) Hashtbl.t = Hashtbl.create 16
+let render_plan root market =
+  let c=Resources.config root market and dir=run root market in
+  let path=dir/"plan.md" in
+  if Sys.file_exists path && now() -. Option.value ~default:0. (Hashtbl.find_opt rendered_plans path) < 10.
+  then Lwt.return_unit else
+  Process.checked ~timeout:20. ~cwd:dir "sh"
+    [string(field "pantheon" c)/"integrations/cmux/pantheon-cmux";"render-plan";net root market;
+     "--goal";dir/"GOAL.md";"--output";path;"--plain"] >|= fun _->Hashtbl.replace rendered_plans path (now())
 let prepare root market pantheon kykeon repo goal ci pairs =
   id market;
   let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
@@ -48,7 +57,7 @@ let prepare root market pantheon kykeon repo goal ci pairs =
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
   write(dir/"launch.json") (json_text launch);
-  Lwt.return [String.trim commit]
+  render_plan root market >|= fun () -> [String.trim commit]
 let node_args root market =
   let c=Resources.config root market and dir=run root market in
   let ci=string(field "ci" c) in

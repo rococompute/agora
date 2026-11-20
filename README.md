@@ -106,9 +106,17 @@ catalog without starting anything. It contains no workspace capabilities.
 `participant watch ID NAME` follows coordinator, worker and recent guest
 output across log replacement. Closing these observers leaves the service,
 markets and VMs running.
+`participant watch ID NAME --agent` follows only worker/current guest output;
+`--node` follows only that participant's Pantheon coordinator log.
 
 The C12 fork uses these commands at startup to create its Agora workspace
-group and restore views of retained runs. The desktop integration restores
+group and restore one workspace per retained run, matching Pantheon's cmux
+plan layout: a native Markdown plan on the left and participant areas on the
+right, each with an agent tab followed by its Pantheon node tab. These are
+read-only live output attachments, not interactive guest input connections.
+Agora maintains `runtime/ID/plan.md` through Pantheon's shared, headless plan
+renderer; its plain Markdown mode omits HTML disclosure wrappers. A view
+rendering failure does not block crash maintenance. The desktop integration restores
 observers; stopped, prepared and finished markets are not restarted for display.
 
 `service run` runs in the foreground; `service once [ID]` performs one pass.

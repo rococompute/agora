@@ -30,13 +30,19 @@ Fixpoint repair_roles (market : string) (roles : list string) : bool :=
     if result then repair_roles market rest else
       if output (cat market (cat ": repair failed for " role)) then repair_roles market rest else false
   end.
+refresh_plan (market : string) : bool :=
+  match call ["plan-refresh", market] with
+  | "ok" :: _ => true
+  | _ => output (cat market ": plan view unavailable; maintenance continues")
+  end.
 reconcile_locked (market : string) : bool :=
+  if refresh_plan market then
   ask ["get", "markets", market] (fun state =>
   if has "running" state then
     ask ["observe", market] (fun view =>
     if finished view then ask ["put", market, "finished"] (fun _ => output (cat market ": finished")) else
     ask ["maintenance-roles", market] (repair_roles market))
-  else true).
+  else true) else false.
 reconcile (market : string) : bool :=
   ask ["lifecycle-lock", market] (fun state =>
   if has "locked" state then
@@ -58,11 +64,11 @@ Fixpoint dashboard (fuel : nat) : bool :=
   match fuel with O => true | S f =>
     ask ["catalog-dashboard"] (fun lines =>
     if show lines then ask ["sleep"] (fun _ => dashboard f) else false) end.
-Fixpoint logs (fuel : nat) (market participant cursor : string) : bool :=
+Fixpoint logs (fuel : nat) (market participant stream cursor : string) : bool :=
   match fuel with O => true | S f =>
-    ask ["logs-read", market, participant, cursor] (fun result => match result with
+    ask ["logs-read", market, participant, stream, cursor] (fun result => match result with
     | [next, text] => if (if seq text "" then true else output text) then
-        ask ["sleep"] (fun _ => logs f market participant next) else false
+        ask ["sleep"] (fun _ => logs f market participant stream next) else false
     | _ => fail "invalid log cursor" end) end.
 service_dispatch (args : list string) : bool :=
   match args with
@@ -71,7 +77,9 @@ service_dispatch (args : list string) : bool :=
   | ["service", "ensure"] => ask ["maintenance-ensure"] show
   | ["service", "snapshot", "--json"] => ask ["catalog", "snapshot"] show
   | ["service", "watch"] => dashboard 1000000000
-  | ["participant", "watch", market, participant] => logs 1000000000 market participant ""
+  | ["participant", "watch", market, participant] => logs 1000000000 market participant "all" ""
+  | ["participant", "watch", market, participant, "--agent"] => logs 1000000000 market participant "agent" ""
+  | ["participant", "watch", market, participant, "--node"] => logs 1000000000 market participant "node" ""
   | ["service", "start"] => ask ["maintenance-start"] (fun _ => output "Agora maintenance service started")
   | ["service", "stop"] => ask ["maintenance-stop"] (fun _ => output "Agora maintenance service stopped")
   | ["service", "status"] => ask ["maintenance-status"] show

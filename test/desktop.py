@@ -14,6 +14,7 @@ directory.mkdir(parents=True, mode=0o700)
 env = dict(os.environ, AGORA_HOME=str(directory / "state"))
 passed = []
 observer = None
+stream_observers = []
 
 def command(*args, cwd=here):
     return subprocess.check_output(list(map(str, args)), cwd=cwd, env=env, text=True)
@@ -57,6 +58,8 @@ try:
     runs = again["runs"]
     check("catalog includes retained runs and all participant profiles", runs[0]["id"] == "retained" and [p["name"] for p in runs[0]["participants"]] == ["alpha", "beta"])
     runtime = directory / "state/runtime/retained"
+    plan = runtime / "plan.md"
+    check("prepared market has a native Markdown plan", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" not in plan.read_text())
     token = (runtime / "participants/alpha/workspace-token").read_text()
     check("desktop catalog does not expose workspace capabilities", token not in json.dumps(again))
     check("prepared historical markets are not started by ensure", runs[0]["state"] == ["prepared"] and not list((runtime / "processes").glob("*.json")))
@@ -76,12 +79,28 @@ try:
         wait(lambda: "replacement output" in target.read_text())
         check("observer reattaches to a replaced log", True)
         observer.terminate(); observer.wait(timeout=5); observer = None
+    node_log = runtime / "net/alpha/node.log"
+    node_log.write_text("PANTHEON_COORDINATOR_ONLY\n")
+    log.write_text("CODING_AGENT_ONLY\n")
+    for flag, expected, excluded in [("--agent", "CODING_AGENT_ONLY", "PANTHEON_COORDINATOR_ONLY"),
+                                     ("--node", "PANTHEON_COORDINATOR_ONLY", "CODING_AGENT_ONLY")]:
+        path = directory / (flag[2:] + ".log")
+        with path.open("wb") as output:
+            process = subprocess.Popen([here / "agora", "participant", "watch", "retained", "alpha", flag], cwd=here, env=env,
+                                       stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+        stream_observers.append(process)
+        wait(lambda: expected in path.read_text())
+        check(flag + " isolates the requested output stream", excluded not in path.read_text())
+        process.terminate(); process.wait(timeout=5)
+        stream_observers.remove(process)
     check("closing an observer leaves the service running", json.loads(cli("service", "snapshot", "--json"))["service"]["running"])
     cli("service", "stop")
     check("snapshot observes a stopped service without restarting it", not json.loads(cli("service", "snapshot", "--json"))["service"]["running"])
 finally:
     if observer is not None:
         observer.terminate(); observer.wait(timeout=5)
+    for process in stream_observers:
+        process.terminate(); process.wait(timeout=5)
     subprocess.run([here / "agora", "service", "stop"], cwd=here, env=env, stdout=subprocess.DEVNULL)
     (directory / "report.json").write_text(json.dumps({"passed": passed, "model_calls": 0}, indent=2) + "\n")
     print(f"Saved {directory / 'report.json'}", flush=True)
