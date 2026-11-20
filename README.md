@@ -48,6 +48,9 @@ scripts/build                       # uses ../soma/_build/install/default/bin/so
 If it is an isolated compiler installation, also set its `ROCQLIB` and
 `ROCQRUNTIMELIB`. `SOMA_OCAML_SWITCH` is set to Agora's local switch by the build
 script; it does not install dependencies into Soma's or Kykeon's switches.
+Native output is built in a stable staging directory and published atomically,
+so rebuilding does not overwrite the executable mappings of running services
+or workers. A service restart is still needed to load updated maintenance code.
 Soma APIs are evolving independently. See [docs/VALIDATION.md](docs/VALIDATION.md)
 for the compiler baseline used to validate this prototype.
 
@@ -115,8 +118,9 @@ plan layout: a native Markdown plan on the left and participant areas on the
 right, each with an agent tab followed by its Pantheon node tab. These are
 read-only live output attachments, not interactive guest input connections.
 Agora maintains `runtime/ID/plan.md` through Pantheon's shared, headless plan
-renderer; its plain Markdown mode omits HTML disclosure wrappers. A view
-rendering failure does not block crash maintenance. The desktop integration restores
+renderer, preserving its `<details>`/`<summary>` disclosure blocks for C12's
+native Markdown reader. A view rendering failure does not block crash
+maintenance. The desktop integration restores
 observers; stopped, prepared and finished markets are not restarted for display.
 
 `service run` runs in the foreground; `service once [ID]` performs one pass.

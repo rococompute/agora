@@ -15,7 +15,7 @@ let render_plan root market =
   then Lwt.return_unit else
   Process.checked ~timeout:20. ~cwd:dir "sh"
     [string(field "pantheon" c)/"integrations/cmux/pantheon-cmux";"render-plan";net root market;
-     "--goal";dir/"GOAL.md";"--output";path;"--plain"] >|= fun _->Hashtbl.replace rendered_plans path (now())
+     "--goal";dir/"GOAL.md";"--output";path] >|= fun _->Hashtbl.replace rendered_plans path (now())
 let prepare root market pantheon kykeon repo goal ci pairs =
   id market;
   let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in

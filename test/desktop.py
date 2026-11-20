@@ -36,7 +36,7 @@ try:
     seed.mkdir()
     (seed / "README.md").write_text("Desktop fixture.\n")
     goal = directory / "GOAL.md"
-    goal.write_text("Preserve README.md.\n")
+    goal.write_text("Preserve README.md.\n\nKeep history visible.\n")
     command("git", "init", "-q", cwd=seed)
     command("git", "add", ".", cwd=seed)
     command("git", "-c", "user.name=Agora", "-c", "user.email=agora@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture", cwd=seed)
@@ -59,7 +59,7 @@ try:
     check("catalog includes retained runs and all participant profiles", runs[0]["id"] == "retained" and [p["name"] for p in runs[0]["participants"]] == ["alpha", "beta"])
     runtime = directory / "state/runtime/retained"
     plan = runtime / "plan.md"
-    check("prepared market has a native Markdown plan", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" not in plan.read_text())
+    check("native Markdown plan preserves Pantheon disclosure blocks", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" in plan.read_text() and "<summary>Details</summary>" in plan.read_text())
     token = (runtime / "participants/alpha/workspace-token").read_text()
     check("desktop catalog does not expose workspace capabilities", token not in json.dumps(again))
     check("prepared historical markets are not started by ensure", runs[0]["state"] == ["prepared"] and not list((runtime / "processes").glob("*.json")))

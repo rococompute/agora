@@ -38,8 +38,8 @@ The optional `--agent` stream omits coordinator logs; `--node` includes only
 the coordinator log. Both preserve independent bounded cursors and replacement
 handling. Legacy invocations continue to show the combined output.
 
-`runtime/ID/plan.md` is the market's live, plain-Markdown plan. Agora refreshes
-it with Pantheon's `pantheon-cmux render-plan --plain`, including for retained
+`runtime/ID/plan.md` is the market's live Markdown plan. Agora refreshes
+it with Pantheon's `pantheon-cmux render-plan`, including for retained
 prepared/stopped markets, without launching nodes or requiring a mux frontend.
 The maintenance loop owns refresh; a rendering error never prevents node repair.
 
@@ -53,9 +53,9 @@ is used to launch a coding agent or recreate a market.
 
 Verification: `python3 test/desktop.py` passed 13 model-free checks, including
 six simultaneous ensure callers, identity reuse, capability omission, retained
-rosters, plain-Markdown plan creation, separated agent/node streams,
+rosters, Markdown plan creation with disclosure blocks, separated agent/node streams,
 log following/replacement, observer closure and stopped-service reads.
-Report: `.agora/desktop-1795215689434525000/report.json`.
+Report: `.agora/desktop-1795217795090783000/report.json`.
 The normal build/check passes 47 adapter assertions and 44 kernel policy
 examples. C12's contract/build and display-dependent validation are recorded
 in its `docs/agora-validation.md`.
