@@ -71,7 +71,10 @@ new source snapshot. IDs are lowercase letters, digits and hyphens.
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
 providers: `claude`, `codex`, `grok`, `muse`, and model-free `sh`; Pantheon needs
-at least four distinct participants. Names have a 32-character limit.
+at least two distinct participants. Two/three-node markets require every
+validator online. Two-node merges use leader review; three-node merges also
+require one independent attestor. Four or more retain Pantheon's BFT quorum
+policy. Names have a 32-character limit.
 
 `market start ID --no-agents` starts only coordinators and the workspace
 service. It makes no model calls. Model workers are bounded to **20 guest turns
