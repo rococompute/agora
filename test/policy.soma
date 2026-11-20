@@ -5,7 +5,8 @@ check (name : string) (ok : bool) : string :=
 checks : list string := [
   check "no status cannot finish" (negb (finished [])),
   check "a working market continues" (negb (finished ["available", "height: 4"])),
-  check "only committed finish marker stops" (finished ["available", "finished: yes"]),
+  check "only committed finish marker stops" (finished ["available", "height: 4
+finished: yes"]),
   check "stale cached completion does not stop" (negb (finished ["stale", "finished: yes"])),
   check "conflicting status cannot stop" (negb (finished ["conflict", "finished: yes"])),
   check "prose mentioning completion is not terminal" (negb (finished ["available", "not finished: yet"])),

@@ -1,4 +1,10 @@
 (test
  (name adapters)
+ (modules adapters)
  (deps ../bin/host.exe)
+ (libraries agora_runtime lwt.unix))
+
+(executable
+ (name inbox_roundtrip)
+ (modules inbox_roundtrip)
  (libraries agora_runtime lwt.unix))

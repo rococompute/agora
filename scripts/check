@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+case ${1:-} in ""|--runtime) ;; *) echo 'usage: scripts/check [--runtime]' >&2; exit 2 ;; esac
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$here"
+: "${SOMA:=../soma/_build/install/default/bin/soma}"
+export SOMA SOMA_OCAML_SWITCH="$here"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$here/.agora/build-cache}"
+scripts/build
+opam exec --switch="$here" -- dune runtest
+"$SOMA" test --full test/policy.soma
+if [ "${1:-}" = --runtime ]; then python3 test/runtime.py; fi

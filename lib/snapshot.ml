@@ -11,7 +11,8 @@ let validate entries =
   if List.length entries > max_entries then fail "workspace exceeds 4096 entries";
   let seen = Hashtbl.create 32 and bytes = ref 0 in
   List.iter (fun e ->
-    ignore (path_parts e.path);
+    let parts=path_parts e.path in
+    if List.mem (List.hd parts) [".git";".agora-tmp"] then fail "reserved workspace metadata: %s" e.path;
     if Hashtbl.mem seen e.path then fail "duplicate workspace path %s" e.path;
     Hashtbl.add seen e.path e;
     if e.mode < 0 || e.mode land (lnot 0o777) <> 0 then fail "unsupported file mode";

@@ -1,8 +1,13 @@
 open Util
 open Lwt.Infix
 type result = { code:int; stdout:string; stderr:string }
-let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -> 128+n
-let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?(on_spawn=(fun _ _->())) ~cwd prog args =
+let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n ->
+  (* OCaml's Sys.sig* values are abstract negative identifiers, not POSIX
+     signal numbers. Preserve conventional status for common termination. *)
+  128 + Option.value ~default:0 (List.assoc_opt n
+    [Sys.sighup,1;Sys.sigint,2;Sys.sigquit,3;Sys.sigill,4;Sys.sigabrt,6;
+     Sys.sigfpe,8;Sys.sigkill,9;Sys.sigsegv,11;Sys.sigpipe,13;Sys.sigalrm,14;Sys.sigterm,15])
+let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
   let owner=random_token() in
   let prog,args=if group then
     let host=match Sys.getenv_opt "AGORA_HOST" with Some p->p|None->fail "AGORA_HOST required for supervised commands" in
@@ -19,7 +24,7 @@ let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?(on_spawn=(fun _ _->())
         | "" -> Lwt.return (Buffer.contents b)
         | s -> if Buffer.length b + String.length s > 2*1024*1024 then
             (p#terminate; Lwt.fail (Error "process output exceeded 2 MiB"))
-          else (Buffer.add_string b s; loop ()) in loop () in
+          else (on_output s;Buffer.add_string b s; loop ()) in loop () in
     Lwt.both input (Lwt.both (read p#stdout) (read p#stderr)) >>= fun (_, (stdout,stderr)) ->
     p#status >|= fun code -> {code=status code;stdout;stderr}))
     (fun ()->if group then (try Unix.kill (-p#pid) Sys.sigkill with _->());

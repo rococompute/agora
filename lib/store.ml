@@ -19,7 +19,8 @@ let workspace_set root market participant ~message entries =
         | None -> "directory",["directories";hex e.path] in
       DB.Tree.add tree key (Wire.encode [e.path;string_of_int e.mode;kind;Option.value ~default:"" e.data]))
       (DB.Tree.empty ()) entries >>= fun tree ->
-    DB.set_tree_exn t [] tree ~info:(info message) >>= fun () -> head t)
+    (* A command/checkpoint is still evidence when its files did not change. *)
+    DB.set_tree_exn t [] tree ~allow_empty:true ~info:(info message) >>= fun () -> head t)
 let workspace_get root market participant =
   with_branch root (branch market participant) (fun t ->
     let rec walk prefix = DB.list t prefix >>= fun children ->

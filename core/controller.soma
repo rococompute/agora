@@ -1,6 +1,9 @@
 Import agora_host core.policy.
 cat (a b : string) : string := Stdlib.Strings.String.append a b.
 
+(** Effects return observable success values. Sequencing matches on unit can
+    be erased during extraction; branches here depend on actual results. *)
+
 fail (message : string) : bool :=
   report (cat "agora: " message).
 bind (result : list string) (next : list string -> bool) : bool :=
@@ -16,10 +19,14 @@ Fixpoint each_stop (market : string) (roles : list string) : bool :=
   match roles with [] => true | role :: rest =>
     ask ["process-stop", market, role] (fun _ => each_stop market rest) end.
 stop (market : string) : bool :=
+  ask ["members", market] (fun _ =>
+  ask ["put", market, "stopping"] (fun _ =>
   ask ["processes", market] (fun roles =>
-  if each_stop market roles then
+  if each_stop market (filter (fun role => seq (Stdlib.Strings.String.substring 0 7 role) "worker-") roles) then
+  ask ["processes", market] (fun remaining =>
+  if each_stop market remaining then
   ask ["nodes-stop", market] (fun _ =>
-  ask ["put", market, "stopped"] (fun _ => output (cat market ": stopped"))) else false).
+  ask ["put", market, "stopped"] (fun _ => output (cat market ": stopped"))) else false) else false))).
 
 Fixpoint wait_ready (fuel : nat) (market : string) : bool :=
   match call ["service-ready", market] with
@@ -35,6 +42,7 @@ Fixpoint start_workers (market : string) (members : list string) : bool :=
   | _ => true end.
 start (market : string) (flags : list string) : bool :=
   ask ["get", "markets", market] (fun state =>
+  if Nat.eqb (List.length state) 0 then fail "market is not prepared" else
   if has "running" state || has "starting" state then fail "market already started; stop it before restarting" else
   ask ["put", market, "starting"] (fun _ =>
   ask ["service-start", market] (fun _ =>
@@ -97,7 +105,8 @@ worker (market participant : string) : bool :=
 status (market : string) : bool :=
   ask ["get", "markets", market] (fun state =>
   if show ([market] ++ state) then
-  ask ["observe", market] (fun observation => show observation) else false).
+  ask ["process-status", market] (fun processes =>
+  if show processes then ask ["observe", market] (fun observation => show observation) else false) else false).
 Fixpoint statuses (markets : list string) : bool :=
   match markets with [] => true | m :: rest => if status m then statuses rest else false end.
 Fixpoint watch (fuel : nat) (market : string) : bool :=

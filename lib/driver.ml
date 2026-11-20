@@ -43,6 +43,11 @@ let perform args =
   | ["worker-start";m;p] -> id p;
     Lwt.return[Resources.spawn root m ("worker-"^p) (Resources.controller()) ["worker";m;p]]
   | ["processes";m] -> Lwt.return(Resources.processes root m)
+  | ["process-status";m] ->
+    Lwt.return(List.map(fun role ->
+      let j=json(read(Resources.process_path root m role)) in
+      role^" "^(if Resources.owner_alive j then "running" else "stopped")^" "^string(field "log" j))
+      (Resources.processes root m))
   | ["process-stop";m;role] -> Resources.stop root m role;Lwt.return []
   | ["wait";m;p] -> Pantheon.wait root m p
   | ["request-prepare";m;p;rid] -> Pantheon.request_workspace root m p rid >|= fun ()->[]
@@ -56,11 +61,13 @@ let perform args =
     (match List.find_opt(fun e->e.Snapshot.path=path) es with
     | Some {data=Some s;_}->[s]|_->fail "workspace file not found")
   | ["shell";m;p;command] ->
+    if Resources.alive root m ("worker-"^p) then fail "stop the model worker before editing its workspace";
+    Kykeon.lease root m p (fun ()->
     Store.workspace_get root m p >>= fun (_,entries) ->
     let work=Workspaces.worktree root m p in Workspaces.replace_worktree work entries;
     Osh.eval (Osh.session work) command >>= fun result ->
     Store.workspace_set root m p ~message:"OSH interactive command" (Workspaces.read_snapshot work)
-    >|= fun _->[string_of_int result.code;result.stdout;result.stderr]
+    >|= fun _->[string_of_int result.code;result.stdout;result.stderr])
   | ["sleep"] -> Lwt_unix.sleep 1. >|= fun ()->[]
   | _ -> fail "unknown adapter operation"
 let call args =

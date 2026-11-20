@@ -1,0 +1,162 @@
+# Agora
+
+A local prototype for starting and observing independent **Pantheon markets**
+with **Kykeon coding-agent unikernels** as their participants.
+
+The controller is written in **Soma**. It owns command dispatch, lifecycle,
+worker startup and shutdown, turn budgets, request handling, and recognition
+of Pantheon's committed completion. Pantheon alone owns market rules, leader
+decisions, contributions, checks, consensus, and merging. Agora never invents
+approvals or implements a second market.
+
+OCaml is restricted to the current foreign adapters: Irmin, OSH, workspace
+transport, inbox HTTP, subprocesses and local VM provisioning. These adapters
+are intended to shrink as Soma gains the necessary facilities. The tiny
+`agora_host.ml` binding connects them to the Soma controller.
+
+## Runtime layout
+
+- One native Soma Agora controller, invoked through `./agora`.
+- A real native Pantheon coordinator for each participant, using Pantheon's
+  standalone integration and authenticated inboxes.
+- A Kykeon unikernel booted for each model turn, with its own rootfs/run dir.
+- A versioned **Irmin filesystem store** with a private branch for each
+  market/participant; the guest restores and checkpoints its workspace there.
+- An OSH host-command adapter. Upstream's actual parser and command AST are
+  vendored, pinned, and attributed in [vendor/osh/UPSTREAM.json](vendor/osh/UPSTREAM.json).
+
+The control plane and coordinators currently run natively on macOS; Kykeon
+agents run under Solo5/HVF. Agora itself is not yet a unikernel application.
+
+## Build
+
+Use sibling `../pantheon`, `../kykeon` and `../soma` checkouts. Build Pantheon's
+`main.exe` and Kykeon's `unikernel/dist/agent.hvt` using their own instructions.
+Kykeon needs the optional workspace transport described in
+`../kykeon/docs/WORKSPACE-PROTOCOL.md`. Fetch its provider payloads and configure
+its host authentication broker before starting model workers.
+
+Install opam and an OCaml 5.3 system compiler, then:
+
+```sh
+scripts/setup                       # dedicated local opam switch; Irmin 3.11
+scripts/build                       # uses ../soma/_build/install/default/bin/soma
+./agora init
+```
+
+`SOMA=/absolute/path/to/soma scripts/build` selects a different compiler.
+If it is an isolated compiler installation, also set its `ROCQLIB` and
+`ROCQRUNTIMELIB`. `SOMA_OCAML_SWITCH` is set to Agora's local switch by the build
+script; it does not install dependencies into Soma's or Kykeon's switches.
+Soma APIs are evolving independently. See [docs/VALIDATION.md](docs/VALIDATION.md)
+for the compiler baseline used to validate this prototype.
+
+## Start a market
+
+The source must be a local Git repository. Agora clones its committed HEAD;
+uncommitted source changes are not included. Use a fresh market id for each
+new source snapshot. IDs are lowercase letters, digits and hyphens.
+
+```sh
+./agora market create calc \
+  --repo ../pantheon/.calc \
+  --goal ../pantheon/.calc/GOAL.md \
+  --ci 'sh test.sh'
+./agora market start calc
+./agora status calc
+./agora watch calc
+./agora market stop calc
+```
+
+The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
+with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
+providers: `claude`, `codex`, `grok`, `muse`, and model-free `sh`; Pantheon needs
+at least four distinct participants. Names have a 32-character limit.
+
+`market start ID --no-agents` starts only coordinators and the workspace
+service. It makes no model calls. Model workers are bounded to **20 guest turns
+per participant**, persisted across worker restarts; Pantheon also has its own
+50-call node budget. A guest turn has a 240-second application timeout. A
+failed answer never becomes an automatic approval; its worker stops and leaves
+the request unanswered. A patch guest that exits unsuccessfully is honestly
+skipped. Invalid replies or submission errors stop the worker and are logged. Inspect
+`.agora/runtime/ID/logs/` and `participants/NAME/turns/*/console.log` for errors.
+
+`AGORA_HOME` selects another private state directory (default `$PWD/.agora`).
+Different markets have separate chains, coordinator directories, workspace
+branches, capabilities, and logically reserved ports. Port reservations are
+not OS-level leases: an unrelated process can still take a reserved port before
+startup. Market ids and their source snapshots are immutable; a failed partial
+creation is retained for inspection, so use a fresh id after correcting it.
+
+Inspect persisted work without booting a guest:
+
+```sh
+./agora workspace files calc codex-1
+./agora workspace read calc codex-1 README.md
+./agora workspace history calc codex-1
+```
+
+For a model-free roster, `participant exec ID NAME 'SCRIPT'` boots a real shell
+guest. `workspace shell ID NAME 'echo hello > message.txt'` uses OSH directly;
+use it only while that participant has no active guest/worker.
+
+## Workspace and command contract
+
+Irmin is authoritative at checkpoints: startup fetch, before/after delegated
+commands, and guest exit/timeout. Built-in shell commands operate on Kykeon's
+VFS. Unknown commands use its optional generic action hook and are executed by
+Agora in a materialized workspace, with results committed to Irmin and returned
+to the guest. Kykeon's default filesystem and command stubs remain available;
+its source imports neither Irmin nor OSH.
+
+This is **not a live POSIX mount**. A forced VM termination can lose writes since
+the last checkpoint. v1 supports regular files and directories only, with
+limits of 4096 entries, 8 MiB per file, 48 MiB total; symlinks and special files
+fail explicitly. Every request gets a private Git base for producing a real
+patch. Only Pantheon's inbox may validate and submit it. Accepted work remains
+in Pantheon's governed repository; workspace history is not acceptance evidence.
+
+`.git` and `.agora-tmp` are reserved host metadata, never accepted in guest
+snapshots. A participant lease prevents overlapping guest turns and manual OSH
+edits; stop a model worker before editing its workspace directly.
+
+OSH has a deliberately small grammar: whitespace-separated commands,
+redirection, parallel `&`, `cd`, and `path`. It is not Bash. Delegated argv use
+the upstream command AST directly to preserve argument boundaries. Host tools
+must already be installed; the prototype neither installs build dependencies
+nor downloads packages for an agent.
+
+Host commands use macOS `sandbox-exec`, with workspace-only writes, a system
+read allowlist and no network. This is a prototype host-action boundary, not
+the same isolation as the guest hypervisor. The workspace RPC is capability
+authenticated on the trusted local VM network and has no transport encryption;
+keep it local. State, tokens, payloads, credentials and runtime logs are ignored
+by Git. Real provider credentials remain in Kykeon's host broker.
+
+The optional local `--ci` adapter checks real commands and propagates their
+status. It does not currently enforce Pantheon's memory-budget argument, so
+this prototype's host CI must not be used to certify memory-size bids.
+
+## Verification
+
+```sh
+opam exec --switch="$PWD" -- dune runtest
+SOMA_OCAML_SWITCH="$PWD" soma test --full test/policy.soma
+python3 test/runtime.py
+```
+
+The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
+and actual Kykeon/HVF shell guests, with **zero model calls**. It preserves its
+fixtures and report under ignored `.agora/validation-*` and stops its markets in
+a `finally` block. It does not certify a completed live model coding market.
+
+`scripts/check` runs the build, adapters and Soma policy checks together;
+`scripts/check --runtime` also boots the integration test. The validated
+prototype passed 21 adapter assertions, nine kernel-checked policy examples
+and 21 runtime assertions.
+
+Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
+[Kykeon](https://github.com/rococompute/kykeon),
+[Irmin](https://github.com/mirage/irmin),
+[simple-ocaml-shell](https://github.com/jsthomas/simple-ocaml-shell).

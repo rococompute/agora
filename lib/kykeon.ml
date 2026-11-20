@@ -2,6 +2,12 @@
    result can be submitted. Kykeon remains unaware of Irmin and OSH. *)
 open Util
 open Lwt.Infix
+let lease root market participant f =
+  id participant;
+  let dir=Resources.runtime root market/"participants"/participant in
+  let fd=Unix.openfile (dir/"turn.lock") [Unix.O_CREAT;Unix.O_RDWR;Unix.O_CLOEXEC] 0o600 in
+  (try Unix.lockf fd Unix.F_TLOCK 0 with _->Unix.close fd;fail "participant already has an active workspace operation");
+  Lwt.finalize f (fun ()->Unix.close fd;Lwt.return_unit)
 let turn root market participant args =
   id participant;
   let c=Resources.config root market in
@@ -10,18 +16,24 @@ let turn root market participant args =
     | Some j->j | None->fail "unknown participant" in
   let provider=string(field "provider" member) in
   let dir=Resources.runtime root market/"participants"/participant in
+  lease root market participant (fun ()->
   let nonce=String.sub(random_token()) 0 12 in
   let run=dir/"turns"/nonce in mkdir run;
   let endpoint=string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
-    "--console";"screen";"--timeout";"240";"--"]@args in
+    "--console";"screen";"--stdin-null";"--timeout";"240";"--"]@args in
   let receipt=Resources.process_path root market ("guest-"^participant) in
+  let log=run/"console.log" in
+  let fd=Unix.openfile log [Unix.O_CREAT;Unix.O_WRONLY;Unix.O_APPEND] 0o600 in
+  let on_output text=let bytes=Bytes.of_string text in
+    let rec append offset=if offset<Bytes.length bytes then
+      let n=Unix.write fd bytes offset (Bytes.length bytes-offset) in
+      if n=0 then fail "short console log write" else append(offset+n) in append 0 in
   let on_spawn pid owner=write receipt (json_text(`Assoc["pid",`Int pid;"owner",str owner;
     "role",str("guest-"^participant);"log",str(run/"console.log")])) in
   Lwt.finalize(fun ()->
-    Process.run ~group:true ~on_spawn ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
-    write(run/"console.log") (r.stdout^r.stderr);
-    [string_of_int r.code;run/"console.log"])
-    (fun ()->if Sys.file_exists receipt then Sys.remove receipt;Lwt.return_unit)
+    Process.run ~group:true ~on_spawn ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
+    [string_of_int r.code;log])
+    (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;Lwt.return_unit))

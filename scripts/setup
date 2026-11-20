@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ ! -d "$here/_opam" ]; then
+  opam switch create "$here" ocaml-system --no-switch --yes
+fi
+opam pin add --switch="$here" --yes agora "$here"

@@ -45,7 +45,7 @@ let processes root market =
   let p=runtime root market/"processes" in
   if not(Sys.file_exists p) then [] else
   Sys.readdir p |> Array.to_list |> List.filter_map(fun name->
-    if Filename.check_suffix name ".json" then Some(Filename.chop_suffix name ".json") else None)
+    if Filename.check_suffix name ".json" then Some(Filename.chop_suffix name ".json") else None) |> List.sort String.compare
 let ports root n =
   let dir=root/"runtime" in
   let reserved=if not(Sys.file_exists dir) then [] else Sys.readdir dir |> Array.to_list |>

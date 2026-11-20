@@ -3,6 +3,9 @@ name: "agora"
 version: "0.1.0"
 synopsis: "Pantheon market orchestration with Kykeon participants and Irmin workspaces"
 maintainer: "rococompute"
+authors: "rococompute"
+homepage: "https://github.com/rococompute/agora"
+bug-reports: "https://github.com/rococompute/agora/issues"
 license: "MIT"
 build: [["dune" "build" "-p" name "-j" jobs]]
 depends: [
