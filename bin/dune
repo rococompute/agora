@@ -1,0 +1,4 @@
+(executable
+ (name host)
+ (public_name agora-host)
+ (libraries agora_runtime))

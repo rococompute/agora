@@ -1,0 +1,4 @@
+(library
+ (name agora_runtime)
+ (public_name agora.runtime)
+ (libraries unix lwt.unix yojson base64 digestif irmin irmin-fs.unix agora_osh))

@@ -1,0 +1,27 @@
+open Util
+open Lwt.Infix
+type result = { code:int; stdout:string; stderr:string }
+let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -> 128+n
+let run ?(timeout=120.) ?(stdin="") ?env ~cwd prog args =
+  let command = prog,Array.of_list (prog::args) in
+  Lwt_process.with_process_full ?env ~cwd ~timeout command (fun p ->
+    let input = Lwt.catch (fun () -> Lwt_io.write p#stdin stdin >>= fun () -> Lwt_io.close p#stdin)
+        (fun _ -> Lwt.return_unit) in
+    let read channel =
+      let b = Buffer.create 1024 in
+      let rec loop () = Lwt_io.read ~count:4096 channel >>= function
+        | "" -> Lwt.return (Buffer.contents b)
+        | s -> if Buffer.length b + String.length s > 2*1024*1024 then
+            (p#terminate; Lwt.fail (Error "process output exceeded 2 MiB"))
+          else (Buffer.add_string b s; loop ()) in loop () in
+    Lwt.both input (Lwt.both (read p#stdout) (read p#stderr)) >>= fun (_, (stdout,stderr)) ->
+    p#status >|= fun code -> {code=status code;stdout;stderr})
+let checked ?timeout ?stdin ?env ~cwd prog args =
+  run ?timeout ?stdin ?env ~cwd prog args >>= fun r ->
+  if r.code=0 then Lwt.return r.stdout else Lwt.fail (Error (Printf.sprintf "%s exited %d: %s%s" prog r.code r.stderr r.stdout))
+let environment values =
+  let names = List.map fst values in
+  let inherited = Array.to_list (Unix.environment ()) |> List.filter (fun s ->
+    let key = match String.index_opt s '=' with None -> s | Some i -> String.sub s 0 i in
+    not (List.mem key names)) in
+  Array.of_list (inherited @ List.map (fun (k,v) -> k^"="^v) values)

@@ -1,5 +1,6 @@
 (library
  (name agora_osh)
+ (public_name agora.osh)
  (wrapped false)
  (modules osh_parser)
  (libraries angstrom))
