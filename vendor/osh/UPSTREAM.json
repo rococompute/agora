@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/jsthomas/simple-ocaml-shell",
+  "commit": "9724612846dae3a2ee36ba3054d23ec14d245a7b",
+  "license": "MIT",
+  "integration": "Upstream parser and command AST, with an Agora execution adapter. Interactive Stream runner omitted."
+}

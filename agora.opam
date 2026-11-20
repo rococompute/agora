@@ -1,0 +1,18 @@
+opam-version: "2.0"
+name: "agora"
+version: "0.1.0"
+synopsis: "Pantheon market orchestration with Kykeon participants and Irmin workspaces"
+maintainer: "rococompute"
+license: "MIT"
+build: [["dune" "build" "-p" name "-j" jobs]]
+depends: [
+  "ocaml" {>= "4.14"}
+  "dune" {>= "3.20"}
+  "irmin" {= "3.11.0"}
+  "irmin-fs" {= "3.11.0"}
+  "lwt"
+  "yojson"
+  "base64"
+  "angstrom"
+  "digestif"
+]

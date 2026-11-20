@@ -1,0 +1,5 @@
+(library
+ (name agora_osh)
+ (wrapped false)
+ (modules osh_parser)
+ (libraries angstrom))

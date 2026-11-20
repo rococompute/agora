@@ -1,0 +1,7 @@
+_build/
+_opam/
+.agora/
+*.exe
+*.hvt
+__pycache__/
+.DS_Store
