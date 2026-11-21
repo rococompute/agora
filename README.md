@@ -242,6 +242,27 @@ authenticated on the trusted local VM network and has no transport encryption;
 keep it local. State, tokens, payloads, credentials and runtime logs are ignored
 by Git. Real provider credentials remain in Kykeon's host broker.
 
+### What a guest can reach
+
+An agent guest reaches exactly two host endpoints, enforced outside the VM by
+`solo5-vmnet --allow` (and again by the unikernel's own allow-list):
+
+- **its model route**: Kykeon's broker, with a per-turn token bound to the one
+  route its provider needs (`/anthropic` for claude, `/chatgpt` for codex,
+  `/grok` for grok, `/meta` for muse). Any other route is refused, and the
+  broker removes hosted web search/fetch, remote MCP and live search from every
+  request, so the provider fetches nothing from the web for it. The agents'
+  own web tools are turned off as well.
+- **this participant's Agora endpoint** (the workspace service, with that
+  participant's capability). Pantheon's inbox stays on the host behind Agora:
+  the worker reads requests and submits answers, so the guest never holds an
+  inbox token and can't reach another participant's inbox or the internet.
+  Durable (interactive) agents will use this same endpoint for inbox calls.
+
+There is no DNS (`--no-dns`), and other guests are unreachable because the
+allow-list holds only those two gateway ports. A CI guest has no model route
+and no endpoint at all.
+
 The optional `--ci` command runs in a Kykeon shell guest, like an agent turn:
 the bid's checkout is copied into the guest workspace (`agent.sh sh
 --workspace-dir`), nothing comes back, and the guest's exit status is the
