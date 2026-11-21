@@ -78,7 +78,9 @@ service_dispatch (args : list string) : bool :=
   | ["service", "snapshot", "--json"] => ask ["catalog", "snapshot"] show
   | ["service", "watch"] => dashboard 1000000000
   | ["participant", "watch", market, participant] => logs 1000000000 market participant "all" ""
-  | ["participant", "watch", market, participant, "--agent"] => logs 1000000000 market participant "agent" ""
+  | ["participant", "watch", market, participant, "--agent"] =>
+      (** a durable participant's terminal, read-only; else its logs *)
+      ask ["attach", market, participant] (fun _ => logs 1000000000 market participant "agent" "")
   | ["participant", "watch", market, participant, "--node"] => logs 1000000000 market participant "node" ""
   | ["service", "start"] => ask ["maintenance-start"] (fun _ => output "Agora maintenance service started")
   | ["service", "stop"] => ask ["maintenance-stop"] (fun _ => output "Agora maintenance service stopped")

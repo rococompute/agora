@@ -49,7 +49,15 @@ let perform args =
   | "prepare"::market::p::k::repo::goal::ci::members ->
     lock root (fun ()->Pantheon.prepare root market p k repo goal ci members)
   | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
-  | ["nodes-stop";m] -> Pantheon.stop root m >|= fun s->[s]
+  | ["nodes-stop";m] -> Durable.stop_all root m >>= fun ()->Pantheon.stop root m >|= fun s->[s]
+  | ["mode-set";m;mode] ->
+    if not(List.mem mode ["disposable";"durable"]) then fail "unknown agent mode %s (disposable or durable)" mode;
+    let path=Resources.runtime root m/"launch.json" in
+    let c=Yojson.Safe.Util.to_assoc(json(read path)) |> List.remove_assoc "mode" in
+    write path (json_text(`Assoc(c@["mode",str mode])));Lwt.return []
+  | ["mode";m] -> Lwt.return[if Durable.enabled(Resources.config root m) then "durable" else "disposable"]
+  | ["durable";m;p] -> Durable.run root m p
+  | ["attach";m;p] -> Durable.attach root m p
   | ["observe";m] -> Pantheon.observe root m
   | ["members";m] ->
     let c=Resources.config root m in

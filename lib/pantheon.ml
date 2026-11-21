@@ -72,8 +72,14 @@ let start root market =
   let wrapper=dir/"node-launcher" in
   write wrapper ("#!/bin/sh\nexec "^Filename.quote(Resources.host())^" managed-node "^
     Filename.quote root^" "^Filename.quote market^" \"$@\"\n");Unix.chmod wrapper 0o700;
-  let args=[pantheon/"integrations/standalone/pantheon-standalone";"up";net root market;
-    "--inbox";"127.0.0.1:"^string_of_int(int(field "inbox_port" c));"--"] @ node_args root market in
+  (* Durable agents reach the inbox from their VMs, at the vmnet gateway:
+     it listens on every address (each agent's token sees only its own
+     inbox), and the VMs' allow-lists hold only that address and port. *)
+  let port=string_of_int(int(field "inbox_port" c)) in
+  let inbox=match Yojson.Safe.Util.member "mode" c with
+    | `String "durable" -> ["--inbox";"0.0.0.0:"^port;"--url";"http://"^string(field "gateway" c)^":"^port]
+    | _ -> ["--inbox";"127.0.0.1:"^port] in
+  let args=[pantheon/"integrations/standalone/pantheon-standalone";"up";net root market]@inbox@["--"] @ node_args root market in
   Process.checked ~timeout:60. ~env:(Process.environment["PANTHEON",wrapper]) ~cwd:dir "sh" args >>= fun output ->
   let names=Yojson.Safe.Util.to_list(field "participants" c) |> List.map(fun j->string(field "name" j)) in
   (* On a restart standalone's existing logs can satisfy its readiness grep

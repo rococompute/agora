@@ -1,0 +1,138 @@
+(* Durable mode: one long-lived Kykeon VM per participant, running its
+   agent's interactive CLI as its node's diplomat (prompts/diplomat.md). The
+   agent works its Pantheon inbox itself with the guest's pantheon-inbox
+   command, over the VM's own network stack; its allow-list holds only its
+   model route and that inbox. Nothing of the agent runs on the host.
+
+   Each VM's terminal is a tmux session on the "agora" tmux server (one
+   session per participant, named MARKET-NAME), so a viewer attaches read-only
+   (`agora participant watch ID NAME --agent`) and closing the viewer leaves
+   the agent running. The worker process that started the session watches
+   it: maintenance restarts a worker whose session died, and the worker ends
+   the session once Pantheon says the market finished. *)
+open Util
+open Lwt.Infix
+
+let socket = "agora"
+(* the guest's terminal: fixed at boot (the guest gets no host resizes) *)
+let rows = 40 and cols = 120
+
+let enabled c = match Yojson.Safe.Util.member "mode" c with `String "durable" -> true | _ -> false
+let session market participant = market^"-"^participant
+let target market participant = "="^session market participant^":"
+
+let tmux_path () =
+  let dirs=String.split_on_char ':' (Option.value ~default:"" (Sys.getenv_opt "PATH"))@["/opt/homebrew/bin";"/usr/local/bin";"/usr/bin"] in
+  match List.find_opt (fun d->d<>"" && Sys.file_exists(d/"tmux")) dirs with
+  | Some d -> d/"tmux" | None -> fail "durable agents need tmux on the host (brew install tmux): each agent's terminal is a tmux session viewers attach to"
+let tmux args = Process.run ~timeout:20. ~cwd:"/" (tmux_path()) ("-L"::socket::args)
+
+(* The agent's CLI in interactive mode, told to read its instructions. *)
+let interactive provider prompt = match provider with
+  | "claude" -> ["--dangerously-skip-permissions";prompt]
+  | "codex" -> ["--dangerously-bypass-approvals-and-sandbox";prompt]
+  | "grok" -> [prompt]
+  | "muse" -> ["--yolo";prompt]
+  | p -> fail "%s has no durable session yet (durable agents: claude, codex, grok, muse)" p
+
+let replace_all s sub by =
+  let n=String.length sub and b=Buffer.create (String.length s) in
+  let rec go i = if i>String.length s-n then Buffer.add_string b (String.sub s i (String.length s-i))
+    else if String.sub s i n=sub then (Buffer.add_string b by;go(i+n)) else (Buffer.add_char b s.[i];go(i+1)) in
+  go 0;Buffer.contents b
+
+let finished root market participant =
+  Lwt.catch (fun ()->
+    Pantheon.http root market participant "GET" "/v1/status" "" >|= fun j ->
+    let text=match Yojson.Safe.Util.member "status" j with `String s->s|_->"" in
+    List.exists (String.starts_with ~prefix:"finished:") (String.split_on_char '\n' text))
+    (fun _->Lwt.return false)
+
+let kill market participant = tmux ["kill-session";"-t";"="^session market participant] >|= fun _->()
+
+let stop_all root market =
+  let c=Resources.config root market in
+  if not(enabled c) then Lwt.return_unit else
+  Yojson.Safe.Util.to_list(field "participants" c) |>
+  Lwt_list.iter_s (fun j->kill market (string(field "name" j)))
+
+(* Keep what the screen showed (with its scrollback) when a session ends,
+   like a disposable turn's console.log; the rootfs goes. *)
+let finish run provider market participant =
+  tmux ["capture-pane";"-p";"-J";"-S";"-5000";"-t";target market participant] >>= fun r ->
+  if r.code=0 then write (run/"console.log") r.stdout;
+  kill market participant >|= fun () ->
+  let rootfs=run/(provider^"-run.tar") in if Sys.file_exists rootfs then Sys.remove rootfs
+
+let run root market participant =
+  id participant;
+  let c=Resources.config root market in
+  if not(enabled c) then fail "%s is not a durable market" market;
+  let member=match List.find_opt(fun j->string(field "name" j)=participant)
+      (Yojson.Safe.Util.to_list(field "participants" c)) with Some j->j | None->fail "unknown participant" in
+  let provider=string(field "provider" member) in
+  let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: pantheon-inbox wait 90" in
+  let args=interactive provider prompt in
+  let dir=Resources.runtime root market/"participants"/participant in
+  let desk=dir/"desk" and run=dir/"durable" in
+  List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
+  let template=read(Filename.dirname(Resources.controller())/"prompts/diplomat.md") in
+  write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
+  let token=Pantheon.net root market/".standalone"/participant/"token" in
+  if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
+  let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;"--run-dir";run;"--workspace-dir";desk;
+    "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"warning";"--"] @ args in
+  let command="exec sh "^String.concat " " (List.map Filename.quote argv) in
+  (* the session gets this worker's environment for what agent.sh reads *)
+  let env=List.concat_map (fun k->match Sys.getenv_opt k with Some v->["-e";k^"="^v] | None->[])
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT"] in
+  kill market participant >>= fun () ->
+  tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]
+        @ env @ [command;";";"set-option";"-t";target market participant;"status";"off";
+                 ";";"set-option";"-w";"-t";target market participant;"remain-on-exit";"on";
+                 ";";"set-option";"-w";"-t";target market participant;"window-size";"manual"]) >>= fun r ->
+  if r.code<>0 then fail "could not start %s's session: %s" participant (String.trim(r.stderr^r.stdout));
+  (* market stop and maintenance send SIGTERM to this worker's group; the
+     tmux server is outside it, so end the session here *)
+  let stop _ = ignore(Unix.system(Filename.quote(tmux_path())^" -L "^socket^" kill-session -t "^Filename.quote("="^session market participant)^" 2>/dev/null"));exit 143 in
+  let handlers=[Lwt_unix.on_signal Sys.sigterm stop;Lwt_unix.on_signal Sys.sigint stop] in
+  let rec watch last finished_at =
+    Lwt_unix.sleep 3. >>= fun () ->
+    tmux ["display-message";"-p";"-t";target market participant;"#{pane_dead} #{pane_dead_status}"] >>= fun r ->
+    if r.code<>0 then fail "%s's session is gone (killed outside Agora)" participant else
+    match String.split_on_char ' ' (String.trim r.stdout) with
+    | "1"::code ->
+      finish run provider market participant >>= fun () ->
+      fail "%s's VM exited (status %s); maintenance restarts its session" participant (String.concat "" code)
+    | _ ->
+      match finished_at with
+      | Some t when now() -. t > 60. ->
+        (* a minute for the agent to see that the market finished *)
+        finish run provider market participant >|= fun () -> ["finished"]
+      | Some _ -> watch last finished_at
+      | None when now() -. last < 15. -> watch last None
+      | None -> finished root market participant >>= fun f -> watch (now()) (if f then Some(now()) else None) in
+  Lwt.finalize (fun ()->watch (now()) None) (fun ()->List.iter Lwt_unix.disable_signal_handler handlers;Lwt.return_unit)
+
+(* A viewer: the participant's terminal, read-only, for as long as the
+   viewer runs (it waits for the session when there is none). *)
+let attach root market participant =
+  id participant;
+  let c=Resources.config root market in
+  if not(enabled c) then Lwt.return ["logs"] else
+  let say s=print_string s;flush stdout in
+  let rec loop waiting =
+    tmux ["has-session";"-t";"="^session market participant] >>= fun r ->
+    if r.code=0 then begin
+      let t=tmux_path() in
+      let pid=Unix.create_process t [|t;"-L";socket;"attach-session";"-r";"-t";"="^session market participant|]
+          Unix.stdin Unix.stdout Unix.stderr in
+      Lwt_unix.waitpid [] pid >>= fun _ ->
+      say ("\n[agora] "^participant^"'s session ended; waiting for its next one\n");
+      Lwt_unix.sleep 2. >>= fun () -> loop true
+    end else begin
+      if not waiting then say ("[agora] waiting for "^participant^"'s session (durable agent, read-only view)\n");
+      Lwt_unix.sleep 2. >>= fun () -> loop true
+    end in
+  loop false

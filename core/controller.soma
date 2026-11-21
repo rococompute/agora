@@ -74,7 +74,9 @@ create (market : string) (flags : list string) : bool :=
   | pantheon :: kykeon :: [] =>
     ask (["prepare", market, pantheon, kykeon, repo, goal, ci] ++ members) (fun source =>
     ask ["members", market] (fun roster =>
-    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster)] ++ source))))
+    let agents := if has "--durable" flags then "durable" else "disposable" in
+    ask ["mode-set", market, agents] (fun _ =>
+    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster), cat "agents: " agents] ++ source)))))
   | _ => fail "run ./agora init first" end).
 
 (** A bounded turn counter is persisted before launching a guest. Restarting
@@ -122,7 +124,12 @@ worker (market participant : string) : bool :=
   ask ["members", market] (fun members =>
   let provider := find_provider participant members in
   if seq provider "" || seq provider "sh" then fail "participant has no model worker" else
-  work 100000 market participant provider)).
+  ask ["mode", market] (fun mode =>
+  (** Durable: the agent's own long-lived session works its inbox; this
+      worker only keeps the session and ends it once the market finished. *)
+  if has "durable" mode then
+    ask ["durable", market, participant] (fun _ => output "Pantheon committed market completion; durable session ended")
+  else work 100000 market participant provider))).
 
 status (market : string) : bool :=
   ask ["get", "markets", market] (fun state =>
@@ -159,5 +166,5 @@ dispatch (args : list string) : bool :=
       ask ["guest", market, participant, "-c", script] (fun result => match result with
         "0" :: logs => show logs | _ => report (Stdlib.Strings.String.concat " " result) end))
   | ["worker", market, participant] => worker market participant
-  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] | market start ID [--no-agents] | market stop ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
+  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] [--durable] | market start ID [--no-agents] | market stop ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
   end.

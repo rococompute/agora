@@ -257,7 +257,9 @@ An agent guest reaches exactly two host endpoints, enforced outside the VM by
   participant's capability). Pantheon's inbox stays on the host behind Agora:
   the worker reads requests and submits answers, so the guest never holds an
   inbox token and can't reach another participant's inbox or the internet.
-  Durable (interactive) agents will use this same endpoint for inbox calls.
+
+A durable guest (below) reaches its model route and its own Pantheon inbox
+instead, with its own inbox token: no Agora endpoint.
 
 There is no DNS (`--no-dns`), and other guests are unreachable because the
 allow-list holds only those two gateway ports. A CI guest has no model route
@@ -269,6 +271,39 @@ the bid's checkout is copied into the guest workspace (`agent.sh sh
 verdict (124 after its 180 s timeout). Only the command's output is reported.
 The guest has 4 GiB; Pantheon's memory-budget argument is not enforced, so
 this CI must not be used to certify memory-size bids.
+
+### Durable agents: diplomats in long-lived VMs
+
+`market create ... --durable` runs each participant as its node's diplomat,
+the way Pantheon's diplomats ran in Lima VMs, instead of one disposable VM per
+request:
+
+- **One VM per participant, for the whole market.** Its agent's CLI runs in
+  interactive mode (claude, codex, grok or muse; pi and opencode have no
+  durable session yet), told to follow `prompts/diplomat.md`, which is
+  written into its workspace as `INSTRUCTIONS.md`.
+- **The agent works its own inbox** with Kykeon's in-guest `pantheon-inbox`:
+  `wait`, `reply`, `checkout` (the repository at the market's head, over
+  HTTP), `done` (its changes as a git diff), `skip`. Nothing of the agent runs
+  on the host. The inbox server listens on every address so VMs reach it at
+  the vmnet gateway; each token sees only its own inbox, and each VM's
+  allow-list holds only its model route and that inbox (`agent.sh
+  --pantheon-inbox`).
+- **Its terminal is a tmux session** on the `agora` tmux server (`tmux -L
+  agora ls`), 120x40, named `MARKET-NAME`. `participant watch ID NAME --agent`
+  attaches read-only (c12's agent pane), and closing the viewer leaves the
+  agent running.
+- **Its worker keeps the session.** If the VM exits, the worker records the
+  screen in `participants/NAME/durable/console.log`, ends, and maintenance
+  restarts it (at most 5 times). Once Pantheon says the market finished, the
+  worker gives the agent a minute to see it, then ends the session. `market
+  stop` ends every session.
+
+The agent's context lives in its session: a restarted VM starts over, with
+the request it had taken still listed by `pantheon-inbox list`. Answer
+requests (drafting, picking, attesting) carry no checkout, so a diplomat
+judges them from the prompt alone. No turn budget applies; Pantheon's own
+`--max-llm-calls` bounds each node's requests.
 
 ## Verification
 
