@@ -22,8 +22,10 @@ are intended to shrink as Soma gains the necessary facilities. The tiny
 - A Kykeon unikernel booted for each model turn, with its own rootfs/run dir.
 - A versioned **Irmin filesystem store** with a private branch for each
   market/participant; the guest restores and checkpoints its workspace there.
-- An OSH host-command adapter. Upstream's actual parser and command AST are
-  vendored, pinned, and attributed in [vendor/osh/UPSTREAM.json](vendor/osh/UPSTREAM.json).
+- An OSH adapter, used only by the operator's `workspace shell`. Upstream's
+  actual parser and command AST are vendored, pinned, and attributed in
+  [vendor/osh/UPSTREAM.json](vendor/osh/UPSTREAM.json). Nothing an agent
+  writes or runs executes on the host.
 
 The control plane and coordinators currently run natively on macOS; Kykeon
 agents run under Solo5/HVF. Agora itself is not yet a unikernel application.
@@ -205,17 +207,18 @@ Inspect persisted work without booting a guest:
 ```
 
 For a model-free roster, `participant exec ID NAME 'SCRIPT'` boots a real shell
-guest. `workspace shell ID NAME 'echo hello > message.txt'` uses OSH directly;
-use it only while that participant has no active guest/worker.
+guest. `workspace shell ID NAME 'echo hello > message.txt'` is an operator
+tool that edits the workspace with OSH on the host; use it only while that
+participant has no active guest/worker.
 
 ## Workspace and command contract
 
-Irmin is authoritative at checkpoints: startup fetch, before/after delegated
-commands, and guest exit/timeout. Built-in shell commands operate on Kykeon's
-VFS. Unknown commands use its optional generic action hook and are executed by
-Agora in a materialized workspace, with results committed to Irmin and returned
-to the guest. Kykeon's default filesystem and command stubs remain available;
-its source imports neither Irmin nor OSH.
+Irmin is authoritative at checkpoints: startup fetch and guest exit/timeout.
+**Every command an agent runs executes in its Kykeon guest.** The workspace
+service only stores files; it has no command operation. A program the guest
+lacks (python3, node, ...) gets the shell's "command not found … nothing ran",
+and nothing is delegated to the host. Kykeon's source imports neither Irmin
+nor OSH.
 
 This is **not a live POSIX mount**. A forced VM termination can lose writes since
 the last checkpoint. v1 supports regular files and directories only, with
@@ -229,21 +232,19 @@ snapshots. A participant lease prevents overlapping guest turns and manual OSH
 edits; stop a model worker before editing its workspace directly.
 
 OSH has a deliberately small grammar: whitespace-separated commands,
-redirection, parallel `&`, `cd`, and `path`. It is not Bash. Delegated argv use
-the upstream command AST directly to preserve argument boundaries. Host tools
-must already be installed; the prototype neither installs build dependencies
-nor downloads packages for an agent.
-
-Host commands use macOS `sandbox-exec`, with workspace-only writes, a system
-read allowlist and no network. This is a prototype host-action boundary, not
-the same isolation as the guest hypervisor. The workspace RPC is capability
+redirection, parallel `&`, `cd`, and `path`. It is not Bash. Its commands use
+macOS `sandbox-exec`, with workspace-only writes, a system read allowlist and
+no network; only the operator's `workspace shell` reaches it. The workspace RPC is capability
 authenticated on the trusted local VM network and has no transport encryption;
 keep it local. State, tokens, payloads, credentials and runtime logs are ignored
 by Git. Real provider credentials remain in Kykeon's host broker.
 
-The optional local `--ci` adapter checks real commands and propagates their
-status. It does not currently enforce Pantheon's memory-budget argument, so
-this prototype's host CI must not be used to certify memory-size bids.
+The optional `--ci` command runs in a Kykeon shell guest, like an agent turn:
+the bid's checkout is copied into the guest workspace (`agent.sh sh
+--workspace-dir`), nothing comes back, and the guest's exit status is the
+verdict (124 after its 180 s timeout). Only the command's output is reported.
+The guest has 4 GiB; Pantheon's memory-budget argument is not enforced, so
+this CI must not be used to certify memory-size bids.
 
 ## Verification
 
@@ -258,7 +259,8 @@ python3 test/desktop.py              # concurrent ensure, retained catalog, log 
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
-and actual Kykeon/HVF shell guests, with **zero model calls**. It preserves its
+and actual Kykeon/HVF shell guests (including CI in a guest and a refused
+`exec`), with **zero model calls**. It preserves its
 fixtures and report under ignored `.agora/validation-*` and stops its markets in
 a `finally` block. It does not certify a completed live model coding market.
 

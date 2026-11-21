@@ -52,7 +52,7 @@ let prepare root market pantheon kykeon repo goal ci pairs =
   let caps=List.map(fun(name,_)->`Assoc["name",str name;"sha256",str(sha(read(dir/"participants"/name/"workspace-token")))]) participants in
   write(dir/"capabilities.json") (json_text(`List caps));
   let helper=Resources.host() in
-  write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check \"$2\" \"$3\"\n");Unix.chmod(dir/"ci-runner") 0o755;
+  write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check "^Filename.quote kykeon^" \"$2\" \"$3\"\n");Unix.chmod(dir/"ci-runner") 0o755;
   let launch=`Assoc["pantheon",str pantheon;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
@@ -143,8 +143,9 @@ let request_workspace root market participant rid =
   write(run root market/"participants"/participant/"base") (String.trim base);
   let prompt=read(request/"prompt.txt") in
   let transport="\n\nAGORA DELIVERY: You are running inside Kykeon. Your project is /home/agent/work. "^
-    "Do not perform the HTTP delivery steps above; Agora handles them. Commands not built into Kykeon are delegated "^
-    "to Agora using OSH in a confined, network-disabled workspace. Shell syntax is limited. "^
+    "Do not perform the HTTP delivery steps above; Agora handles them. Everything runs inside this unikernel and "^
+    "nothing runs on a host: programs it lacks, such as python3 and node, are not available. Use its shell and "^
+    "tools (sh, grep, sed, find, jj, ...) and your own file tools. "^
     (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "^
        "(to skip instead, e.g. when the change is already present, leave the files unchanged and give the reason as note) "
      else "Inspect the files as needed and write exactly the JSON answer requested above ")^

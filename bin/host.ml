@@ -1,4 +1,7 @@
 open Agora_runtime
+let contains s sub =
+  let n=String.length sub in
+  let rec go i=i+n<=String.length s && (String.sub s i n=sub || go(i+1)) in go 0
 let () =
   try match Array.to_list Sys.argv with
   | _::"supervise"::owner::"--receipt"::receipt::program::args ->
@@ -13,12 +16,30 @@ let () =
     let host=Resources.host() in
     Unix.execv host (Array.of_list(host::"supervise"::owner::"--receipt"::receipt::program::args))
   | _::"workspace-service"::root::market::listen::[] -> Lwt_main.run(Workspaces.serve root market listen)
-  | _::"check"::checkout::command::[] ->
+  | _::"check"::kykeon::checkout::command::[] ->
+    (* CI runs a bid's own code, so it runs in a Kykeon guest like every agent
+       turn: the checkout is copied into the workspace, nothing comes back,
+       and the guest's exit status is the verdict. Nothing runs on the host. *)
     let temp=Filename.temp_file "agora-check-" ".dir" in Sys.remove temp;Unix.mkdir temp 0o700;
     let code=Fun.protect ~finally:(fun ()->Util.rm_tree temp) (fun ()->
-      Snapshot.materialize temp (Snapshot.read_directory ~exclude:[".git"] checkout);
-      let shell=Osh.session temp in
-      let r=Lwt_main.run(Osh.argv shell ~stdin:"" ["sh";"-c";command]) in
-      print_string r.stdout;prerr_string r.stderr;r.code) in exit code
+      let work=Util.(temp/"work") and run=Util.(temp/"run") in Unix.mkdir work 0o700;Unix.mkdir run 0o700;
+      Snapshot.materialize work (Snapshot.read_directory ~exclude:[".git"] checkout);
+      let env=Process.environment["KYKEON_JJ","0"] in
+      let r=Lwt_main.run(Process.run ~timeout:240. ~env ~cwd:run "sh"
+        [Util.(kykeon/"scripts/agent.sh");"sh";"--run-dir";run;"--workspace-dir";work;
+         "--console";"raw";"--stdin-null";"--timeout";"180";"--";"-c";command]) in
+      (* the console holds boot logs around the command's output: report the
+         output alone, or the end of the console when the guest failed *)
+      let lines=String.split_on_char '\n' (r.stdout^r.stderr) in
+      let rec after=function [] -> None | l::rest ->
+        if contains l "[application] exec " then Some rest else after rest in
+      let rec until acc=function [] -> List.rev acc | l::rest ->
+        if contains l "----- screen (final) -----" then List.rev acc else until (l::acc) rest in
+      let output=match after lines with
+        | Some rest -> String.concat "\n" (until [] rest)
+        | None -> let n=List.length lines in String.concat "\n" (List.filteri(fun i _->i>=n-40) lines) in
+      let timed_out=contains (r.stdout^r.stderr) "] timeout after " in
+      print_string output;
+      if timed_out then (prerr_endline "agora: the check timed out in its Kykeon guest (180 s)";124) else r.code) in exit code
   | _ -> prerr_endline "agora-host: internal adapter command";exit 2
   with e -> prerr_endline ("agora-host: "^Printexc.to_string e);exit 2

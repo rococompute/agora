@@ -107,14 +107,14 @@ try:
     fetched = rpc(launch["rpc_port"], ["fetch", token])
     check("fragmented authenticated snapshot transfer succeeds", fetched[0] == b"ok" and b"README.md" in fetched[1])
     cli("participant", "exec", "alpha", "sh-1",
-        "echo from-guest > guest.txt; cksum guest.txt > digest.txt; cat digest.txt; printf pipe-input | cksum > pipe.txt; cksum < guest.txt > redirected.txt", timeout=450)
+        "echo from-guest > guest.txt; printf pipe-input | wc -c > pipe.txt; python3 -c 1 > missing.txt 2>&1; true", timeout=450)
     check("real Kykeon guest writes persist in Irmin", cli("workspace", "read", "alpha", "sh-1", "guest.txt").stdout.strip() == "from-guest")
-    check("guest delegates a real OSH command", "OSH command result" in cli("workspace", "history", "alpha", "sh-1").stdout)
-    check("delegated command output returns to the guest VFS", "guest.txt" in cli("workspace", "read", "alpha", "sh-1", "digest.txt").stdout)
-    expected = subprocess.run(["cksum"], input="pipe-input", text=True, capture_output=True, check=True).stdout.strip()
-    check("delegated command preserves piped stdin once", cli("workspace", "read", "alpha", "sh-1", "pipe.txt").stdout.strip() == expected)
-    expected = subprocess.run(["cksum"], input="from-guest\n", text=True, capture_output=True, check=True).stdout.strip()
-    check("delegated command preserves redirected stdin once", cli("workspace", "read", "alpha", "sh-1", "redirected.txt").stdout.strip() == expected)
+    check("guest pipes run in the guest", cli("workspace", "read", "alpha", "sh-1", "pipe.txt").stdout.strip() == "10")
+    check("a program the guest lacks fails there and runs nowhere",
+          "command not found" in cli("workspace", "read", "alpha", "sh-1", "missing.txt").stdout)
+    check("no command ran on the host", "OSH command result" not in cli("workspace", "history", "alpha", "sh-1").stdout)
+    refused = rpc(launch["rpc_port"], ["exec", token, "/home/agent/work", fetched[1], "", "true"])
+    check("workspace service refuses to run commands", refused[0] == b"error")
     cli("participant", "exec", "alpha", "sh-1", "cat guest.txt; echo continued >> guest.txt", timeout=450)
     check("new VM restores and extends the prior Irmin workspace", cli("workspace", "read", "alpha", "sh-1", "guest.txt").stdout.strip() == "from-guest\ncontinued")
     check("other participant cannot see the guest file", cli("workspace", "read", "alpha", "sh-2", "guest.txt", ok=False).returncode != 0)
@@ -123,8 +123,9 @@ try:
     check("upstream OSH parser executes through the Soma CLI", cli("workspace", "read", "alpha", "sh-2", "parser.txt").stdout.strip() == "parsed-by-osh")
     command(here / "_build/default/test/inbox_roundtrip.exe", directory / "state", "alpha", timeout=450)
     check("real Pantheon answer and patch requests round-trip through guest files", True)
-    check("CI runs a real passing check", command(here / "_build/default/bin/host.exe", "check", seed, "sh test.sh").returncode == 0)
-    check("CI preserves a failing check", command(here / "_build/default/bin/host.exe", "check", seed, "exit 7", ok=False).returncode == 7)
+    kykeon = launch["kykeon"]
+    check("CI runs a real passing check in a Kykeon guest", command(here / "_build/default/bin/host.exe", "check", kykeon, seed, "sh test.sh", timeout=300).returncode == 0)
+    check("CI preserves a failing check", command(here / "_build/default/bin/host.exe", "check", kykeon, seed, "exit 7", ok=False, timeout=300).returncode == 7)
 finally:
     for market in reversed(started):
         cli("market", "stop", market)

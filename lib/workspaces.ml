@@ -15,18 +15,6 @@ let read_snapshot root = Snapshot.read_directory ~exclude:[".git";".agora-tmp"] 
 let reset root market participant entries message =
   replace_worktree (worktree root market participant) entries;
   Store.workspace_set root market participant ~message entries
-let execute root market participant ~cwd ~input ~argv entries =
-  let work=worktree root market participant in
-  Store.workspace_set root market participant ~message:"guest checkpoint before command" entries >>= fun _ ->
-  replace_worktree work entries;
-  let guest_root="/home/agent/work" in
-  let rel=if cwd=guest_root then "." else if String.starts_with ~prefix:(guest_root^"/") cwd
-    then String.sub cwd (String.length guest_root+1) (String.length cwd-String.length guest_root-1)
-    else fail "action cwd is outside the participant workspace" in
-  let shell=Osh.session work in shell.cwd<-safe_cwd (canonical work) rel;
-  Osh.argv shell ~stdin:input argv >>= fun result ->
-  let changed=read_snapshot work in
-  Store.workspace_set root market participant ~message:"OSH command result" changed >|= fun _ -> result,changed
 let serve root market listen =
   id market;
   let participants = json (read (runtime root market/"capabilities.json")) |> Yojson.Safe.Util.to_list |>
@@ -43,9 +31,7 @@ let serve root market listen =
         | "fetch",[] -> Store.workspace_get root market p.name >|= fun (_,entries)->["ok";Snapshot.encode entries]
         | "checkpoint",[bytes] -> let entries=Snapshot.decode bytes in
           Store.workspace_set root market p.name ~message:"guest exit checkpoint" entries >|= fun h->["ok";h]
-        | "exec",cwd::bytes::input::argv when argv<>[] ->
-          execute root market p.name ~cwd ~input ~argv (Snapshot.decode bytes) >|= fun (r,entries) ->
-          ["ok";string_of_int r.Process.code;r.stdout;r.stderr;Snapshot.encode entries]
+        (* No "exec": a guest's commands all run in the guest, never here. *)
         | _ -> fail "unknown workspace operation") >>= Wire.send oc)
       (fun e -> Wire.send oc ["error";(match e with Error s->s|_->Printexc.to_string e)]) in
   let ip,port=match String.split_on_char ':' listen with [ip;port]->ip,int_of_string port|_->fail "listen must be IPv4:port" in
