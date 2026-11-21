@@ -2,7 +2,11 @@ open Util
 open Lwt.Infix
 module O = Osh_parser
 type session = { root:string; mutable cwd:string; mutable path:string list }
-let session root = let root=canonical root in {root;cwd=root;path=["/usr/bin";"/bin";"/usr/local/bin";"/opt/homebrew/bin"]}
+(* Package-manager tools come first: /usr/bin/python3, git, make and friends are
+   xcrun shims that need Xcode paths the sandbox does not grant, so they only
+   print "xcrun: error: unable to load libxcrun". *)
+let default_path = ["/opt/homebrew/bin";"/usr/local/bin";"/usr/bin";"/bin"]
+let session root = let root=canonical root in {root;cwd=root;path=default_path}
 let sandbox_profile root scratch =
   (* The broker operates on a materialized workspace; its store and credentials
      are not readable by commands. OSH remains an interpreter, not a sandbox. *)
@@ -24,7 +28,7 @@ let exec s ?(stdin="") (e:O.exec) =
   let prog = executable s e.executable in
   let scratch = s.root/".agora-tmp" in mkdir scratch;
   if not (Sys.file_exists "/usr/bin/sandbox-exec") then fail "this prototype requires macOS sandbox-exec for host commands";
-  let env = [|"PATH=/usr/bin:/bin:/opt/homebrew/bin";"HOME="^s.root;"TMPDIR="^scratch;"LANG=C.UTF-8";
+  let env = [|"PATH="^String.concat ":" default_path;"HOME="^s.root;"TMPDIR="^scratch;"LANG=C.UTF-8";
                "GIT_CONFIG_NOSYSTEM=1";"GIT_CONFIG_GLOBAL=/dev/null";"GIT_TERMINAL_PROMPT=0";"GIT_ALLOW_PROTOCOL=file"|] in
   let profile = sandbox_profile s.root scratch in
   (* sh only installs resource limits and execs the argv OSH already parsed. *)
