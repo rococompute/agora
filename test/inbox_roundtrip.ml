@@ -29,6 +29,8 @@ let () =
     if not(List.exists(fun e->e.Snapshot.path=".agora-worker/reply.json" && e.Snapshot.data=Some reply) recovered)
     then fail "request recovery discarded its Irmin checkpoint";
     Pantheon.submit root market participant rid "answer" >>= fun () ->
+    (* a result for a request that is gone is dropped, not a failure *)
+    Pantheon.submit root market participant rid "answer" >>= fun () ->
     let rec patch fuel =
       let rec scan = function
         | [] -> Lwt.return_none

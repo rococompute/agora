@@ -153,7 +153,21 @@ let request_workspace root market participant rid =
   let entries=entries@[Snapshot.{path=".agora-worker";mode=0o700;data=None};
     Snapshot.{path=".agora-worker/request.md";mode=0o600;data=Some(prompt^transport)}] in
   Workspaces.reset root market participant entries ("Pantheon request "^rid) >|= fun _ -> write active rid
-let submit root market participant rid kind =
+(* The inbox's 404 for a request that is gone: answered already, or expired
+   while the guest worked and the node moved on. *)
+let gone why =
+  let has needle=let n=String.length needle in
+    let rec loop i=i+n<=String.length why && (String.sub why i n=needle || loop(i+1)) in loop 0 in
+  has "returned error: 404" && has "it was answered, or it expired"
+let rec submit root market participant rid kind =
+  (* A slow turn can outlive its request. Its result is then moot, not a
+     failure: report it and let the worker wait for the next request. *)
+  Lwt.catch (fun ()->deliver root market participant rid kind) (function
+    | Error why when gone why ->
+      prerr_endline ("agora: request "^rid^" was answered or expired before this result was submitted; dropping it and waiting for the next request");
+      Lwt.return_unit
+    | e -> Lwt.fail e)
+and deliver root market participant rid kind =
   Store.workspace_get root market participant >>= fun (_,entries) ->
   let reply=match List.find_opt(fun e->e.Snapshot.path=".agora-worker/reply.json") entries with
     | Some {data=Some data;_} -> json data | _->fail "guest did not write its request reply" in
