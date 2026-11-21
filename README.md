@@ -131,6 +131,13 @@ and boots a new VM for its still-open request, restoring the latest Irmin
 checkpoint. Healthy peers keep running. Node homes, keys, chain, repositories,
 capabilities and the persisted 20-turn participant budget are retained.
 
+A bid turn that leaves the files unchanged is Pantheon's "won't bid": the
+worker posts `/v1/skip` with the agent's note as the reason and keeps running,
+as a native agent would (for example when the task already merged). A leader's
+answer turn that fails, such as a turn timeout, is handled like a VM crash: no
+answer is sent, maintenance replaces the worker, and the replacement retries the
+request while it is open; Pantheon's own timeout moves the market on otherwise.
+
 Clean exits, application-error halts, exhausted workers, intentional market
 stops and currently committed market completion are not restarted. Failures
 have exponential backoff and at most **five automatic replacements per role**,

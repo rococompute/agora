@@ -112,8 +112,7 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
     | _ => if seq kind "patch" then
         ask ["request-skip", market, participant, rid, "Kykeon turn failed; inspect the participant turn log"]
         (fun _ => work f market participant provider)
-      else ask ["worker-halt", market, participant, "guest application failed"]
-        (fun _ => fail "Kykeon answer turn failed; no answer was submitted")
+      else fail "Kykeon answer turn failed; no answer was submitted. Maintenance restarts the worker, which retries the request while it is open; Pantheon's own timeout moves the market on otherwise"
     end)))))
   | _ => fail "invalid inbox request" end)) end.
 Fixpoint find_provider (name : string) (members : list string) : string :=

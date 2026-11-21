@@ -145,7 +145,8 @@ let request_workspace root market participant rid =
   let transport="\n\nAGORA DELIVERY: You are running inside Kykeon. Your project is /home/agent/work. "^
     "Do not perform the HTTP delivery steps above; Agora handles them. Commands not built into Kykeon are delegated "^
     "to Agora using OSH in a confined, network-disabled workspace. Shell syntax is limited. "^
-    (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "
+    (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "^
+       "(to skip instead, e.g. when the change is already present, leave the files unchanged and give the reason as note) "
      else "Inspect the files as needed and write exactly the JSON answer requested above ")^
     "to .agora-worker/reply.json. Do not commit, push or alter .git. Do not include Markdown fences.\n" in
   let entries=entries@[Snapshot.{path=".agora-worker";mode=0o700;data=None};
@@ -162,6 +163,12 @@ let submit root market participant rid kind =
   Process.checked ~cwd:work "git" ["add";"-A";"--";".";":(exclude).agora-worker"] >>= fun _ ->
   let base=String.trim(read(run root market/"participants"/participant/"base")) in
   Process.checked ~cwd:work "git" ["diff";"--cached";base;"--";".";":(exclude).agora-worker"] >>= fun diff ->
-  if String.trim diff="" then fail "guest supplied no patch";
+  (* No change is Pantheon's "I won't bid" (e.g. the work already merged): skip
+     the request, as a native agent would, and keep the worker running. *)
+  if String.trim diff="" then begin
+    let why=match Yojson.Safe.Util.member "note" reply with
+      | `String s when String.trim s<>"" -> s | _ -> "no change needed" in
+    http root market participant "POST" ("/v1/skip/"^rid) (json_text(`Assoc["why",str why])) >|= fun _ -> ()
+  end else
   let body=`Assoc["title",field "title" reply;"note",field "note" reply;"diff",str diff] in
   http root market participant "POST" ("/v1/done/"^rid) (json_text body) >|= fun _ -> ()
