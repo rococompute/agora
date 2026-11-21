@@ -3,6 +3,7 @@
 No coding agents, model calls, or VMs are started.
 """
 import json
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -104,3 +105,8 @@ finally:
     subprocess.run([here / "agora", "service", "stop"], cwd=here, env=env, stdout=subprocess.DEVNULL)
     (directory / "report.json").write_text(json.dumps({"passed": passed, "model_calls": 0}, indent=2) + "\n")
     print(f"Saved {directory / 'report.json'}", flush=True)
+
+# Every check passed (a failure raises above and keeps the directory to
+# inspect), so its fixtures and logs are not needed.
+shutil.rmtree(directory)
+print(f"Removed {directory}: every check passed", flush=True)
