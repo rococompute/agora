@@ -92,8 +92,11 @@ failed answer never becomes an automatic approval. Explicit terminal agent
 errors stop the worker; an ordinary unsuccessful patch turn can be honestly
 skipped. Recognized transient network failures retain the request for the
 maintenance service's continuation path below. Invalid replies or submission
-errors stop the worker and are logged. Inspect
-`.agora/runtime/ID/logs/` and `participants/NAME/turns/*/console.log` for errors.
+errors stop the worker and are logged; a result for a request that expired
+while the turn ran is dropped, and the worker waits for the next request.
+Inspect `.agora/runtime/ID/logs/` and `participants/NAME/turns/*/console.log`
+for errors. A turn keeps only its console log: its rootfs (~200 MB) is
+deleted when the VM exits.
 
 ## Crash maintenance service
 
@@ -260,9 +263,10 @@ python3 test/desktop.py              # concurrent ensure, retained catalog, log 
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
 and actual Kykeon/HVF shell guests (including CI in a guest and a refused
-`exec`), with **zero model calls**. It preserves its
-fixtures and report under ignored `.agora/validation-*` and stops its markets in
-a `finally` block. It does not certify a completed live model coding market.
+`exec`), with **zero model calls**. It writes its
+fixtures and report under ignored `.agora/validation-*`, stops its markets in
+a `finally` block, and removes the directory when every check passes (a
+failure keeps it). It does not certify a completed live model coding market.
 
 `scripts/check` runs the build, adapters and Soma policy checks together;
 `scripts/check --runtime` also boots the integration test. The validated
@@ -270,11 +274,13 @@ prototype includes process ownership/exit checks and separate kernel-checked
 maintenance policy examples. The maintenance integration verifies individual
 recovery, orphan cleanup, daemon restart and intentional shutdown. Its optional
 VM case uses a test-only provider shim that boots real shell unikernels with
-zero model calls. Logs and reports remain under `.agora/maintenance-*`.
+zero model calls. Logs and reports go to `.agora/maintenance-*`, kept only
+when a check fails.
 The continuation suite also uses actual shell VMs with fixture-only provider
 shims. It checks all six terminal-error formats, request/context preservation,
 healthy coordinators, successful/idle output, permanent errors and a quiet live
-agent. Reports remain under `.agora/continuation-*`; it makes no model calls.
+agent. Reports go to `.agora/continuation-*`, kept only when a check fails; it
+makes no model calls.
 
 Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
 [Kykeon](https://github.com/rococompute/kykeon),

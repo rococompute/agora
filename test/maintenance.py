@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Crash recovery with real native Pantheon processes; no model calls.
 
-Preserves fixtures, receipts and restart evidence under .agora/maintenance-*.
+Fixtures, receipts and restart evidence go to .agora/maintenance-*; they are
+removed when every check passes and kept when one fails.
 """
 import json
+import shutil
 import os
 from pathlib import Path
 import re
@@ -193,3 +195,8 @@ finally:
         cli("market", "stop", active_market, ok=False)
     (directory / "report.json").write_text(json.dumps({"passed": passed, "model_calls": 0}, indent=2) + "\n")
     print(f"Saved {directory / 'report.json'}", flush=True)
+
+# Every check passed (a failure raises above and keeps the directory to
+# inspect), so its fixtures and logs are not needed.
+shutil.rmtree(directory)
+print(f"Removed {directory}: every check passed", flush=True)

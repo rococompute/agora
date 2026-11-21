@@ -2,9 +2,11 @@
 """Model-free integration: real Pantheon nodes, Irmin and Kykeon/HVF guests.
 
 Requires built sibling repositories and the normal local solo5-vmnet service.
-All fixtures and logs are retained under ignored .agora/validation-*.
+Fixtures and logs go to ignored .agora/validation-*; they are removed when
+every check passes and kept when one fails.
 """
 import json
+import shutil
 import os
 from pathlib import Path
 import socket
@@ -134,3 +136,8 @@ finally:
     report = {"passed": results, "model_calls": 0, "directory": str(directory)}
     (directory / "report.json").write_text(json.dumps(report, indent=2)+"\n")
     print(f"Saved {directory / 'report.json'}", flush=True)
+
+# Every check passed (a failure raises above and keeps the directory to
+# inspect), so its fixtures and logs are not needed.
+shutil.rmtree(directory)
+print(f"Removed {directory}: every check passed", flush=True)

@@ -42,4 +42,8 @@ let turn root market participant args =
       else if contains "timeout after " then "timeout" else "crash" in
     [string_of_int r.code;log;outcome] @ Agent_events.fields(Agent_events.decode ~provider ~code:r.code (r.stdout^"\n"^r.stderr)))
     (function Lwt_unix.Timeout->Lwt.return(["124";log;"timeout"] @ Agent_events.fields Agent_events.idle)|e->Lwt.fail e))
-    (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;Lwt.return_unit))
+    (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;
+      (* The turn's rootfs (agent binary, config, this turn's broker token) is
+         ~200 MB and not needed once the VM is gone; console.log stays. *)
+      let rootfs=run/(provider^"-run.tar") in if Sys.file_exists rootfs then Sys.remove rootfs;
+      Lwt.return_unit))

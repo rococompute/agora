@@ -2,9 +2,11 @@
 """Model-free continuation test: real Pantheon, Irmin and Kykeon shell VMs.
 
 Fixture-only shims emit terminal records from the six coding-agent protocols.
-No actual model CLI or provider is called. Fixtures/logs remain under .agora/.
+No actual model CLI or provider is called. Fixtures/logs go to .agora/ and
+are removed when every check passes.
 """
 import json
+import shutil
 import os
 from pathlib import Path
 import shlex
@@ -138,3 +140,8 @@ finally:
         cli("market", "stop", active, ok=False)
     (directory / "report.json").write_text(json.dumps({"passed": passed, "model_calls": 0}, indent=2) + "\n")
     print(f"Saved {directory / 'report.json'}", flush=True)
+
+# Every check passed (a failure raises above and keeps the directory to
+# inspect), so its fixtures and logs are not needed.
+shutil.rmtree(directory)
+print(f"Removed {directory}: every check passed", flush=True)
