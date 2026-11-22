@@ -46,3 +46,16 @@ let history root market participant =
           let message = DB.Info.message (DB.Commit.info c) in
           Lwt_list.filter_map_s (DB.Commit.of_hash (DB.repo t)) (DB.Commit.parents c) >>= fun parents ->
           go ((hash,message)::seen) (parents@rest) in go [] [first])
+(* A torn-down market: its registry entries go from the controller branch
+   (an append-only commit), and its participants' workspace branches go. *)
+let forget root market =
+  with_branch root "controller" (fun t ->
+    DB.remove_exn t ["markets";market] ~info:(info ("teardown "^market)) >>= fun () ->
+    DB.remove_exn t ["turns";market] ~info:(info ("teardown "^market))) >>= fun () ->
+  DB.Repo.v (Irmin_fs.config (root/"irmin")) >>= fun repo ->
+  Lwt.finalize (fun () ->
+    let prefix = "workspace-" ^ hex market ^ "-" in
+    DB.Branch.list repo >>= fun branches ->
+    let mine = List.filter (String.starts_with ~prefix) branches in
+    Lwt_list.iter_s (DB.Branch.remove repo) mine >|= fun () -> List.length mine)
+    (fun () -> DB.Repo.close repo)

@@ -13,26 +13,39 @@ bind (result : list string) (next : list string -> bool) : bool :=
   | _ => fail "invalid adapter response"
   end.
 ask (args : list string) (next : list string -> bool) : bool := bind (call args) next.
-with_market (market : string) (body : unit -> bool) : bool :=
+(** A maintenance pass holds the lock briefly; wait up to ten seconds for it. *)
+Fixpoint with_market_for (fuel : nat) (market : string) (body : unit -> bool) : bool :=
   ask ["lifecycle-lock", market] (fun state =>
   if has "locked" state then
     let result := body tt in
     ask ["lifecycle-unlock", market] (fun _ => result)
-  else fail "market lifecycle is busy; retry shortly").
+  else if has "missing" state then fail (cat "no market " (cat market " (agora status lists them)"))
+  else match fuel with
+    | O => fail "market lifecycle is busy; retry shortly"
+    | S f => ask ["sleep"] (fun _ => with_market_for f market body) end).
+with_market (market : string) (body : unit -> bool) : bool := with_market_for 10 market body.
 Fixpoint show (lines : list string) : bool :=
   match lines with [] => true | line :: rest => if output line then show rest else false end.
 Fixpoint each_stop (market : string) (roles : list string) : bool :=
   match roles with [] => true | role :: rest =>
     ask ["process-stop", market, role] (fun _ => each_stop market rest) end.
-stop (market : string) : bool :=
-  ask ["members", market] (fun _ =>
-  ask ["put", market, "stopping"] (fun _ =>
+(** Workers first, so none starts a request while the rest stop. *)
+halt (market : string) : bool :=
   ask ["processes", market] (fun roles =>
   if each_stop market (filter (fun role => seq (Stdlib.Strings.String.substring 0 7 role) "worker-") roles) then
   ask ["processes", market] (fun remaining =>
-  if each_stop market remaining then
-  ask ["nodes-stop", market] (fun _ =>
-  ask ["put", market, "stopped"] (fun _ => output (cat market ": stopped"))) else false) else false))).
+  if each_stop market remaining then ask ["nodes-stop", market] (fun _ => true) else false) else false).
+stop (market : string) : bool :=
+  ask ["members", market] (fun _ =>
+  ask ["put", market, "stopping"] (fun _ =>
+  if halt market then ask ["put", market, "stopped"] (fun _ => output (cat market ": stopped")) else false)).
+(** Teardown ends a market for good. "tearing-down" is recorded first: maintenance
+    repairs only running markets, so nothing is restarted even if teardown fails
+    part way (run it again). Then everything stops, and the adapter ends what
+    outlived its supervisor and removes the market's records and files. *)
+teardown (market : string) : bool :=
+  ask ["put", market, "tearing-down"] (fun _ =>
+  if halt market then ask ["teardown", market] (fun lines => show (lines ++ [cat market ": torn down"])) else false).
 
 Fixpoint wait_ready (fuel : nat) (market : string) : bool :=
   match call ["service-ready", market] with
@@ -151,6 +164,7 @@ dispatch (args : list string) : bool :=
   | "market" :: "create" :: market :: flags => create market flags
   | "market" :: "start" :: market :: flags => with_market market (fun _ => start market flags)
   | ["market", "stop", market] => with_market market (fun _ => stop market)
+  | ["market", "teardown", market] => with_market market (fun _ => teardown market)
   | ["status", market] => status market
   | ["status"] => ask ["markets"] statuses
   | ["watch", market] => watch 100000 market
@@ -166,5 +180,5 @@ dispatch (args : list string) : bool :=
       ask ["guest", market, participant, "-c", script] (fun result => match result with
         "0" :: logs => show logs | _ => report (Stdlib.Strings.String.concat " " result) end))
   | ["worker", market, participant] => worker market participant
-  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] [--durable] | market start ID [--no-agents] | market stop ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
+  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] [--durable] | market start ID [--no-agents] | market stop ID | market teardown ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
   end.

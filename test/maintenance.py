@@ -129,6 +129,42 @@ try:
     cli("service", "once", "calc")
     check("intentional market stop is not resurrected", not list((runtime / "processes").glob("*.json")))
 
+    # Teardown: everything of the market ends (including what lost its
+    # supervisor), its records and files go, and maintenance, still running,
+    # restarts nothing.
+    cli("market", "create", "gone", "--repo", seed, "--goal", goal,
+        "--participant", "sh-1=sh", "--participant", "sh-2=sh")
+    started, active_market = True, "gone"
+    gone = directory / "state/runtime/gone"
+    cli("market", "start", "gone", "--no-agents")
+    wait(lambda: "\navailable\n" in cli("status", "gone").stdout)
+    stray = subprocess.Popen(["/bin/sh", "-c", "sleep 300; :", str(gone / "participants/sh-1/durable")],
+                             start_new_session=True)
+    session = f"agora-teardown-test-{os.getpid()}"
+    subprocess.run(["tmux", "-L", "agora", "new-session", "-d", "-s", session,
+                    f"sh -c 'sleep 300; :' {gone}/participants/sh-2/durable"], check=True)
+    def named(path):
+        ps = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout
+        return [line for line in ps.splitlines() if str(path) + "/" in line]
+    check("a teardown fixture is running", named(gone) and (gone / "processes/node-sh-1.json").exists())
+    out = cli("market", "teardown", "gone").stdout
+    started = False
+    check("teardown reports what it ended", "gone: torn down" in out and session in out and "sh " + str(stray.pid) in out)
+    check("teardown leaves no process of the market", not named(gone) and stray.wait(timeout=5) is not None)
+    check("teardown ends the market's tmux sessions", subprocess.run(
+        ["tmux", "-L", "agora", "has-session", "-t", "=" + session], capture_output=True).returncode != 0)
+    check("teardown removes the market's files", not gone.exists())
+    catalog = json.loads(cli("service", "snapshot", "--json").stdout)
+    check("teardown removes the market from the catalog", "gone" not in [r["id"] for r in catalog["runs"]])
+    check("teardown removes the workspace history", cli("workspace", "files", "gone", "sh-1", ok=False).stdout.strip() == "")
+    time.sleep(3)
+    cli("service", "once")
+    check("maintenance restarts nothing of a torn-down market", not gone.exists())
+    again = cli("market", "teardown", "gone", ok=False)
+    check("a second teardown says there is no such market", again.returncode != 0 and "no market gone" in again.stdout)
+    check("other markets are untouched", (runtime / "launch.json").exists() and "calc" in [r["id"] for r in catalog["runs"]])
+    active_market = "calc"
+
     if "--vm" in sys.argv:
         # A fixture-only provider shim boots actual shell unikernels rather
         # than any model. The production worker/recovery path is unchanged.

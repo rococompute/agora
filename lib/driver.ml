@@ -14,7 +14,10 @@ let lock root f =
 let perform args =
   let root=root() in
   match args with
-  | ["lifecycle-lock";m] -> Lwt.return[if Maintenance.acquire(Maintenance.market_lock root m) then "locked" else "busy"]
+  | ["lifecycle-lock";m] ->
+    (* a market without a runtime was torn down (or never made): nothing to lock *)
+    Lwt.return[if not(Sys.file_exists(Resources.runtime root m)) then "missing"
+      else if Maintenance.acquire(Maintenance.market_lock root m) then "locked" else "busy"]
   | ["lifecycle-unlock";m] -> Maintenance.release(Maintenance.market_lock root m);Lwt.return []
   | ["maintenance-lock"] -> Lwt.return[if Maintenance.acquire(Maintenance.service_lock root) then "locked" else "busy"]
   | ["maintenance-start"] -> Lwt.return[Maintenance.start root]
@@ -49,7 +52,10 @@ let perform args =
   | "prepare"::market::p::k::repo::goal::ci::members ->
     lock root (fun ()->Pantheon.prepare root market p k repo goal ci members)
   | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
-  | ["nodes-stop";m] -> Durable.stop_all root m >>= fun ()->Pantheon.stop root m >|= fun s->[s]
+  | ["nodes-stop";m] ->
+    if not(Sys.file_exists(Resources.runtime root m/"launch.json")) then Lwt.return["no nodes: the market has no launch configuration"] else
+    Durable.stop_all root m >>= fun ()->Pantheon.stop root m >|= fun s->[s]
+  | ["teardown";m] -> Teardown.run root m
   | ["mode-set";m;mode] ->
     if not(List.mem mode ["disposable";"durable"]) then fail "unknown agent mode %s (disposable or durable)" mode;
     let path=Resources.runtime root m/"launch.json" in

@@ -71,7 +71,18 @@ new source snapshot. IDs are lowercase letters, digits and hyphens.
 ./agora status calc
 ./agora watch calc
 ./agora market stop calc
+./agora market teardown calc
 ```
+
+`market stop` stops a market and keeps it (`market start` resumes it).
+`market teardown` ends it for good: it records `tearing-down` first, so
+maintenance (which repairs only running markets) restarts nothing even if
+teardown is interrupted (run it again), then stops the workers, coordinators,
+services and durable sessions, ends any process whose command line names the
+market's runtime directory (a VM or service that lost its supervisor), and
+removes the market's registry entry, workspace histories and
+`.agora/runtime/ID`. Nothing is archived. C12 closes the market's workspace on
+its next refresh.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported

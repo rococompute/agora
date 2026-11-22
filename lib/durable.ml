@@ -125,6 +125,7 @@ let attach root market participant =
   if not(enabled c) then Lwt.return ["logs"] else
   let say s=print_string s;flush stdout in
   let rec loop waiting =
+    if not(Sys.file_exists(Resources.runtime root market)) then fail "%s was torn down: there is nothing more to show" market;
     tmux ["has-session";"-t";"="^session market participant] >>= fun r ->
     if r.code=0 then begin
       let t=tmux_path() in
