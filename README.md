@@ -308,7 +308,13 @@ request:
   screen in `participants/NAME/durable/console.log`, ends, and maintenance
   restarts it (at most 5 times); the restart moves that screen to
   `durable-previous.log`. A request the dead VM had taken comes back to the
-  new session's first `pantheon-inbox wait`. Once Pantheon says the market finished, the
+  new session's first `pantheon-inbox wait`. A VM can also hang without
+  exiting (at boot, say), and then its pane looks alive: so the worker
+  treats the agent as stuck, and ends the session the same way, when a
+  request has waited five minutes in its inbox without being taken, the
+  session is older than that, and the agent isn't busy with a request it
+  took itself. An idle agent has nothing waiting, so it is never restarted
+  for being quiet. Once Pantheon says the market finished, the
   worker gives the agent a minute to see it, then ends the session. `market
   stop` ends every session.
 

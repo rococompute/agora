@@ -9,6 +9,31 @@ let () =
   Unix.putenv "AGORA_HOST" (Unix.realpath(Filename.concat (Filename.dirname Sys.executable_name) "../bin/host.exe"));
   let root=Filename.temp_file "agora-adapters-" ".dir" in Sys.remove root;Unix.mkdir root 0o700;
   Fun.protect ~finally:(fun ()->rm_tree root) (fun () -> Lwt_main.run (
+    (* Durable.unattended: when a durable agent counts as stuck *)
+    let inbox=root/"inbox" in Unix.mkdir inbox 0o700;
+    let t0=Unix.gettimeofday() in
+    let request ?(age=400.) ?(left=600.) ?claimed id =
+      let r=inbox/id in Unix.mkdir r 0o700;
+      write (r/"prompt.txt") "do it"; write (r/"deadline") (Printf.sprintf "%.0f" (t0+.left));
+      Unix.utimes (r/"prompt.txt") (t0-.age) (t0-.age);
+      Option.iter (fun at->write (r/"claimed") "";Unix.utimes (r/"claimed") at at) claimed in
+    let stuck ?(started=t0-.1000.) () = Durable.unattended ~now:t0 ~started inbox<>None in
+    check "an idle agent (empty inbox) is not stuck" (not (stuck ()));
+    request ~age:100. "1-young";
+    check "a request waiting under five minutes is not stuck" (not (stuck ()));
+    request "2-old";
+    check "a request left untaken over five minutes is stuck" (stuck ());
+    check "a session under five minutes old is not stuck yet" (not (stuck ~started:(t0-.60.) ()));
+    request ~claimed:(t0-.2000.) "3-orphan";
+    check "a claim by a session that died doesn't count as busy" (stuck ());
+    request ~claimed:(t0-.30.) "4-mine";
+    check "an agent busy with a request it took is not stuck" (not (stuck ()));
+    rm_tree inbox;Unix.mkdir inbox 0o700;
+    request ~left:(-5.) "5-expired";
+    check "a request past its deadline doesn't count" (not (stuck ()));
+    write (inbox/"5-expired"/"reply.txt") "x";Unix.mkdir (inbox/"6-done") 0o700;
+    request "7-answered";write (inbox/"7-answered"/"reply.txt") "x";
+    check "an answered request doesn't count" (not (stuck ()));
     let bytes="a\000b\255\n" in
     let snapshot=[Snapshot.{path="empty";mode=0o755;data=None};entry "nested/hello.txt" bytes] in
     check "binary workspace wire round trip" (Snapshot.decode(Snapshot.encode snapshot)=snapshot);
