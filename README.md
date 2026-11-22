@@ -318,6 +318,11 @@ requests (drafting, picking, attesting) carry no checkout, so a diplomat
 judges them from the prompt alone. No turn budget applies; Pantheon's own
 `--max-llm-calls` bounds each node's requests.
 
+Claude's banner names the plan behind the broker's credential when
+`KYKEON_CLAUDE_PLAN` (kykeon's `scripts/agent.sh`) is set in the maintenance
+service's environment; durable sessions pass it through, and disposable turns
+inherit it. Unset, claude shows "API Usage Billing".
+
 ## Verification
 
 ```sh

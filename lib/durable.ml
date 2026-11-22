@@ -88,7 +88,7 @@ let run root market participant =
   let command="exec sh "^String.concat " " (List.map Filename.quote argv) in
   (* the session gets this worker's environment for what agent.sh reads *)
   let env=List.concat_map (fun k->match Sys.getenv_opt k with Some v->["-e";k^"="^v] | None->[])
-      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT"] in
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN"] in
   kill market participant >>= fun () ->
   tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]
         @ env @ [command;";";"set-option";"-t";target market participant;"status";"off";
