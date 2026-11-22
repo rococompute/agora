@@ -75,6 +75,8 @@ let run root market participant =
   let args=interactive provider prompt in
   let dir=Resources.runtime root market/"participants"/participant in
   let desk=dir/"desk" and run=dir/"durable" in
+  (* a restart keeps the screen of the session before it, for why it died *)
+  if Sys.file_exists (run/"console.log") then Unix.rename (run/"console.log") (dir/"durable-previous.log");
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
   let template=read(Filename.dirname(Resources.controller())/"prompts/diplomat.md") in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
@@ -82,7 +84,7 @@ let run root market participant =
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;"--run-dir";run;"--workspace-dir";desk;
-    "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"warning";"--"] @ args in
+    "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
   let command="exec sh "^String.concat " " (List.map Filename.quote argv) in
   (* the session gets this worker's environment for what agent.sh reads *)
   let env=List.concat_map (fun k->match Sys.getenv_opt k with Some v->["-e";k^"="^v] | None->[])

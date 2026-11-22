@@ -295,7 +295,9 @@ request:
   agent running.
 - **Its worker keeps the session.** If the VM exits, the worker records the
   screen in `participants/NAME/durable/console.log`, ends, and maintenance
-  restarts it (at most 5 times). Once Pantheon says the market finished, the
+  restarts it (at most 5 times); the restart moves that screen to
+  `durable-previous.log`. A request the dead VM had taken comes back to the
+  new session's first `pantheon-inbox wait`. Once Pantheon says the market finished, the
   worker gives the agent a minute to see it, then ends the session. `market
   stop` ends every session.
 
