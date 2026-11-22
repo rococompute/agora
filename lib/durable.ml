@@ -110,13 +110,17 @@ let run root market participant =
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;"--run-dir";run;"--workspace-dir";desk;
     "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
-  let command="exec sh "^String.concat " " (List.map Filename.quote argv) in
-  (* the session gets this worker's environment for what agent.sh reads *)
-  let env=List.concat_map (fun k->match Sys.getenv_opt k with Some v->["-e";k^"="^v] | None->[])
-      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN"] in
+  (* the session gets this worker's environment for what agent.sh reads, from
+     a file: tmux keeps the arguments of the client that started its server,
+     and a PATH there (it can hold /Applications/c12.app/Contents/...) made
+     the server match a `pkill -f` aimed at C12's bundle (c12-install.sh) *)
+  let env=run/"session.env" in
+  write env (String.concat "" (List.filter_map (fun k->Option.map (fun v->"export "^k^"="^Filename.quote v^"\n") (Sys.getenv_opt k))
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN"]));
+  let command=". "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
   kill market participant >>= fun () ->
   tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]
-        @ env @ [command;";";"set-option";"-t";target market participant;"status";"off";
+        @ [command;";";"set-option";"-t";target market participant;"status";"off";
                  ";";"set-option";"-w";"-t";target market participant;"remain-on-exit";"on";
                  ";";"set-option";"-w";"-t";target market participant;"window-size";"manual"]) >>= fun r ->
   if r.code<>0 then fail "could not start %s's session: %s" participant (String.trim(r.stderr^r.stdout));
