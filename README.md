@@ -98,8 +98,11 @@ policy. Names have a 32-character limit.
 `market start ID --no-agents` starts only coordinators and the workspace
 service. It makes no model calls. Model workers are bounded to **20 guest turns
 per participant**, persisted across worker restarts; Pantheon also has its own
-50-call node budget. A guest turn has a 240-second application timeout. A
-failed answer never becomes an automatic approval. Explicit terminal agent
+50-call node budget. A guest turn's application timeout follows the deadline of
+the Pantheon request it answers, less 30 seconds for submission (at least 60
+seconds, at most 30 minutes); a turn without a live request deadline, such as
+`participant exec`, keeps 240 seconds. The console log's first line records the
+timeout chosen. A failed answer never becomes an automatic approval. Explicit terminal agent
 errors stop the worker; an ordinary unsuccessful patch turn can be honestly
 skipped. Recognized transient network failures retain the request for the
 maintenance service's continuation path below. Invalid replies or submission
@@ -187,7 +190,7 @@ signal to send Continue.
 The service recognizes temporary provider HTTP failures and connection/stream
 errors. Authentication, billing/quota exhaustion, cancellation, context limits,
 explicit nonretryable responses and unknown failures do not receive Continue. A guest's
-240-second application timeout is not classified as a provider network error.
+application timeout is not classified as a provider network error.
 
 Recovery boots a **new headless invocation** of the same coding-agent profile
 for the same still-open Pantheon request. It restores the checkpointed files
