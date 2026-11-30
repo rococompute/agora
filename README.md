@@ -86,7 +86,7 @@ its next refresh.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
-providers: `claude`, `codex`, `grok`, `muse`, `pi`, `opencode`, and model-free `sh`; Pantheon needs
+providers: `claude`, `codex`, `grok`, `muse`, `pi`, `opencode`, `mini-soma-agent` (ChatGPT-backed, one guest per turn), and model-free `sh`; Pantheon needs
 at least one participant. A single participant is a **monopoly**, responsible
 for contributions, self-review, checks and merging until done. For example,
 add only `--participant codex-1=codex` when creating a market.
