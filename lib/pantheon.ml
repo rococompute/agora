@@ -202,5 +202,16 @@ and deliver root market participant rid kind =
       | `String s when String.trim s<>"" -> s | _ -> "no change needed" in
     http root market participant "POST" ("/v1/skip/"^rid) (json_text(`Assoc["why",str why])) >|= fun _ -> ()
   end else
-  let body=`Assoc["title",field "title" reply;"note",field "note" reply;"diff",str diff] in
+  let text key=match Yojson.Safe.Util.member key reply with `String s -> String.trim s | _ -> "" in
+  let title=text "title" in
+  (* Pantheon needs a one-line note with a patch. A reply that left it out
+     still made the change: name it by its title, else by the files it
+     changes, rather than failing the request and stopping the worker. *)
+  (match text "note" with
+   | "" when title<>"" -> Lwt.return title
+   | "" ->
+     Process.checked ~cwd:work "git" ["diff";"--cached";"--name-only";base;"--";".";":(exclude).agora-worker"] >|= fun names ->
+     "changed "^String.concat ", " (List.filter((<>) "") (String.split_on_char '\n' (String.trim names)))
+   | note -> Lwt.return note) >>= fun note ->
+  let body=`Assoc["title",str title;"note",str note;"diff",str diff] in
   http root market participant "POST" ("/v1/done/"^rid) (json_text body) >|= fun _ -> ()
