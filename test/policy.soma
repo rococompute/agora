@@ -17,6 +17,9 @@ finished: yes"]),
   check "opencode uses headless run" (has "run" (guest_args "opencode") && has "--format" (guest_args "opencode")),
   check "one participant is a monopoly" (seq (participant_mode ["codex-1", "codex"]) "monopoly"),
   check "two participants are an oligopoly" (seq (participant_mode ["codex-1", "codex", "claude-1", "claude"]) "oligopoly"),
-  check "three participants are an oligopoly" (seq (participant_mode ["a", "codex", "b", "claude", "c", "codex"]) "oligopoly")
+  check "three participants are an oligopoly" (seq (participant_mode ["a", "codex", "b", "claude", "c", "codex"]) "oligopoly"),
+  check "a completable market has no turn budget" (negb (over_budget true 500)),
+  check "an indefinite market allows turns under its budget" (negb (over_budget false 19)),
+  check "an indefinite market stops at its budget" (over_budget false 20)
 ].
 main := Host.print_lines checks.

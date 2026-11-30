@@ -85,15 +85,18 @@ create (market : string) (flags : list string) : bool :=
   if seq repo "" || seq goal "" then fail "create requires --repo PATH --goal FILE" else
   ask ["get", "config"] (fun tools => match tools with
   | pantheon :: kykeon :: [] =>
-    ask (["prepare", market, pantheon, kykeon, repo, goal, ci] ++ members) (fun source =>
+    let finish := if has "--indefinite" flags then "0" else "1" in
+    ask (["prepare", market, pantheon, kykeon, repo, goal, ci, finish] ++ members) (fun source =>
     ask ["members", market] (fun roster =>
     let agents := if has "--durable" flags then "durable" else "disposable" in
+    let ending := if seq finish "1" then "completable (no turn budget)" else "indefinite (20 turns per participant)" in
     ask ["mode-set", market, agents] (fun _ =>
-    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster), cat "agents: " agents] ++ source)))))
+    ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster), cat "agents: " agents, cat "finish: " ending] ++ source)))))
   | _ => fail "run ./agora init first" end).
 
-(** A bounded turn counter is persisted before launching a guest. Restarting
-    a worker cannot reset its model budget. Failures never fabricate approvals.
+(** Every guest turn is recorded before it launches. An indefinite market
+    bounds them (over_budget), and restarting a worker cannot reset that
+    budget; a completable market runs its agents until Pantheon finishes it. Failures never fabricate approvals.
     Pantheon's inbox remains the validator for all answers and patches. *)
 Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
   match fuel with O => output "worker polling limit reached" | S f =>
@@ -102,8 +105,10 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
   ask ["wait", market, participant] (fun request => match request with
   | [] => ask ["sleep"] (fun _ => work f market participant provider)
   | rid :: kind :: _ =>
+    ask ["finishes", market] (fun finishes =>
     ask ["get", "turns", market, participant] (fun turns =>
-    if 20 <=? List.length turns then output "participant turn budget exhausted (20)" else
+    if over_budget (has "1" finishes) (List.length turns) then
+      output "participant turn budget exhausted (20 guest turns; only indefinite markets have one)" else
     ask (["turn-record", market, participant, rid] ++ turns) (fun _ =>
     ask ["request-prepare", market, participant, rid] (fun _ =>
     ask ["continuation", market, participant, rid] (fun continuation =>
@@ -128,7 +133,7 @@ Fixpoint work (fuel : nat) (market participant provider : string) : bool :=
         ask ["request-skip", market, participant, rid, "Kykeon turn failed; inspect the participant turn log"]
         (fun _ => work f market participant provider)
       else fail "Kykeon answer turn failed; no answer was submitted. Maintenance restarts the worker, which retries the request while it is open; Pantheon's own timeout moves the market on otherwise"
-    end)))))
+    end))))))
   | _ => fail "invalid inbox request" end)) end.
 Fixpoint find_provider (name : string) (members : list string) : string :=
   match members with a :: provider :: rest => if seq name a then provider else find_provider name rest | _ => "" end.

@@ -96,9 +96,13 @@ require one independent attestor. Four or more retain Pantheon's BFT quorum
 policy. Names have a 32-character limit.
 
 `market start ID --no-agents` starts only coordinators and the workspace
-service. It makes no model calls. Model workers are bounded to **20 guest turns
-per participant**, persisted across worker restarts; Pantheon also has its own
-50-call node budget. A guest turn has a 240-second application timeout. A
+service. It makes no model calls. A market is **completable** by default:
+Pantheon's genesis sets `finish=1`, so it finishes once every agent, as leader,
+finds no more tasks, and its model workers have no turn budget, since a cap
+would strand the goal part way. `market create ... --indefinite` sets
+`finish=0` instead: the market runs until it is stopped, and each participant
+is bounded to **20 guest turns**, persisted across worker restarts. Pantheon
+also has its own 50-call node budget either way. A guest turn has a 240-second application timeout. A
 failed answer never becomes an automatic approval. Explicit terminal agent
 errors stop the worker; an ordinary unsuccessful patch turn can be honestly
 skipped. Recognized transient network failures retain the request for the
@@ -145,7 +149,8 @@ crashed native coordinators, workspace/inbox services, and model workers.
 A crashed Kykeon VM causes its worker to stop; maintenance replaces the worker
 and boots a new VM for its still-open request, restoring the latest Irmin
 checkpoint. Healthy peers keep running. Node homes, keys, chain, repositories,
-capabilities and the persisted 20-turn participant budget are retained.
+capabilities and an indefinite market's persisted 20-turn participant budget
+are retained.
 
 A bid turn that leaves the files unchanged is Pantheon's "won't bid": the
 worker posts `/v1/skip` with the agent's note as the reason and keeps running,
@@ -200,8 +205,8 @@ must be installed using Kykeon's profile instructions.
 The continued agent must write a fresh reply. Draft replies from a failed turn
 remain in Irmin history but are removed from the resumed working snapshot.
 Retries share the existing **five automatic replacements per role** limit and
-the **20 guest turns per participant** budget; neither is reset by restarting
-maintenance. Temporary rate limiting can retry, while exhausted credits cannot.
+an indefinite market's **20 guest turns per participant** budget; neither is
+reset by restarting maintenance. Temporary rate limiting can retry, while exhausted credits cannot.
 Continuation metadata is retained in
 `runtime/ID/participants/NAME/continuation.json`, with the original turn logs.
 

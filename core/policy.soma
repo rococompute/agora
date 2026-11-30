@@ -22,6 +22,14 @@ Fixpoint finish_tail (text : string) : bool :=
 has_finish (text : string) : bool := seq (Stdlib.Strings.String.substring 0 9 text) "finished:" || finish_tail text.
 finished (observation : list string) : bool :=
   match observation with state :: text :: _ => seq state "available" && has_finish text | _ => false end.
+(** A completable market (Pantheon genesis finish=1) ends once every agent,
+    as leader, finds no more tasks, so its participants have no turn budget:
+    capping them would strand the goal part way. An indefinite market
+    (finish=0) never ends on its own, so each participant keeps a bounded,
+    persisted number of guest turns. *)
+turn_budget : nat := 20.
+over_budget (completable : bool) (turns : nat) : bool :=
+  negb completable && (turn_budget <=? turns).
 request_prompt : string := "Read /home/agent/work/.agora-worker/request.md. Complete that Pantheon request and write /home/agent/work/.agora-worker/reply.json as instructed. Do not send HTTP requests or commit.".
 continue_prompt : string := "Continue. The previous invocation stopped on a network/provider error. Read /home/agent/work/.agora-worker/previous-turn.txt for its context, then read /home/agent/work/.agora-worker/request.md. Resume from the checkpointed files, check what has already been done before repeating actions, and complete that same request. Write .agora-worker/reply.json as instructed. Do not send HTTP requests or commit.".
 agent_args (provider prompt : string) : list string :=

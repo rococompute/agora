@@ -16,8 +16,19 @@ let render_plan root market =
   Process.checked ~timeout:20. ~cwd:dir "sh"
     [string(field "pantheon" c)/"integrations/cmux/pantheon-cmux";"render-plan";net root market;
      "--goal";dir/"GOAL.md";"--output";path] >|= fun _->Hashtbl.replace rendered_plans path (now())
-let prepare root market pantheon kykeon repo goal ci pairs =
+(* Pantheon's genesis param finish: "1" when the market ends once every
+   leader finds no more tasks, "0" when it runs until stopped. *)
+let finishes root market =
+  let c=Resources.config root market in
+  match Yojson.Safe.Util.to_list(field "participants" c) with
+  | first::_ ->
+    let genesis=json(read(net root market/string(field "name" first)/"genesis.json")) in
+    (match Yojson.Safe.Util.(genesis |> member "params" |> member "finish") with
+     | `String "1" | `Int 1 -> "1" | _ -> "0")
+  | [] -> fail "market has no participants"
+let prepare root market pantheon kykeon repo goal ci finish pairs =
   id market;
+  if not(List.mem finish ["0";"1"]) then fail "finish must be 0 or 1";
   let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
   let participants=participant_pairs pairs in
   if participants=[] then fail "Pantheon requires at least one participant";
@@ -43,7 +54,7 @@ let prepare root market pantheon kykeon repo goal ci pairs =
   let env=Process.environment["PANTHEON",node] in
   Process.checked ~env ~cwd:dir "sh" [pantheon/"integrations/standalone/pantheon-standalone";"init";net root market;
     "--repo";"project="^source;"--agents";String.concat " " (List.map fst participants);
-    "--base-port";string_of_int base;"--block-ms";"1000";"--param";"finish=1";"--param";"max_merges=1";
+    "--base-port";string_of_int base;"--block-ms";"1000";"--param";"finish="^finish;"--param";"max_merges=1";
     "--param";"term_blocks=3600";"--param";"stall_blocks=1800";"--param";"attest_window=3600"] >>= fun _ ->
   Lwt_list.iter_s(fun (name,_) ->
     mkdir(dir/"participants"/name);

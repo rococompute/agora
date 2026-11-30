@@ -49,8 +49,9 @@ let perform args =
     let p=canonical p and k=canonical k in
     Store.set root ["config"] (Wire.encode[p;k]) >|= fun ()->[]
   | ["markets"] -> Store.list root ["markets"]
-  | "prepare"::market::p::k::repo::goal::ci::members ->
-    lock root (fun ()->Pantheon.prepare root market p k repo goal ci members)
+  | "prepare"::market::p::k::repo::goal::ci::finish::members ->
+    lock root (fun ()->Pantheon.prepare root market p k repo goal ci finish members)
+  | ["finishes";m] -> Lwt.return[Pantheon.finishes root m]
   | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
   | ["nodes-stop";m] ->
     if not(Sys.file_exists(Resources.runtime root m/"launch.json")) then Lwt.return["no nodes: the market has no launch configuration"] else
