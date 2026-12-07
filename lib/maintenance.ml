@@ -73,6 +73,36 @@ let legacy_alive root market role =
     let rec contains i=i+n<=String.length line && (String.sub line i n=expected || contains(i+1)) in
     contains 0
   with _->false
+(* The standalone down script trusts its PID files. A retained finished
+   market can be months old, so only signal a verified process identity. *)
+let finish root market =
+  let open Lwt.Infix in
+  let config = Resources.config root market in
+  let participants = Yojson.Safe.Util.to_list (field "participants" config) in
+  (if not (Durable.enabled config) then Lwt.return_unit else
+     Lwt_list.iter_s (fun member ->
+       let name = string (field "name" member) in
+       let run = Resources.runtime root market/"participants"/name/"durable" in
+       Durable.finish run (string (field "provider" member)) market name) participants)
+  >>= fun () ->
+  let workers, others = Resources.processes root market |> List.partition (String.starts_with ~prefix:"worker-") in
+  List.iter (Resources.stop root market) (workers @ others);
+  let pids = Pantheon.net root market/".standalone/pids" in
+  let stop_legacy role file =
+    if legacy_alive root market role then begin
+      let pid = int_of_string (String.trim (read (pids/file))) in
+      (try Unix.kill pid Sys.sigterm with Unix.Unix_error (Unix.ESRCH,_,_) -> ());
+      let rec wait n =
+        if legacy_alive root market role then
+          if n = 0 then fail "still stopping %s" role else (Unix.sleepf 0.05; wait (n-1)) in
+      wait 100
+    end;
+    if Sys.file_exists (pids/file) then Sys.remove (pids/file) in
+  List.iter (fun member ->
+    let name = string (field "name" member) in stop_legacy ("node-"^name) (name^".node.pid")) participants;
+  stop_legacy "inbox" "inbox.pid";
+  Lwt.return_unit
+
 let facts root market role =
   let p=Resources.process_path root market role in
   let state=if Sys.file_exists p then

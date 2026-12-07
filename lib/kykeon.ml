@@ -8,6 +8,13 @@ let lease root market participant f =
   let fd=Unix.openfile (dir/"turn.lock") [Unix.O_CREAT;Unix.O_RDWR;Unix.O_CLOEXEC] 0o600 in
   (try Unix.lockf fd Unix.F_TLOCK 0 with _->Unix.close fd;fail "participant already has an active workspace operation");
   Lwt.finalize f (fun ()->Unix.close fd;Lwt.return_unit)
+(* Operator-owned runtime state; guest checkpoints only contain workspace files. *)
+let browser_args root market participant =
+  let preview = Resources.runtime root market/"browser-preview" in
+  try ["--browser-preview";String.trim(read preview);
+       "--browser-log-dir";Resources.runtime root market/"participants"/participant/"browsers"]
+  with Sys_error _ when not (Sys.file_exists preview) -> []
+
 let turn root market participant args =
   id participant;
   let c=Resources.config root market in
@@ -20,7 +27,7 @@ let turn root market participant args =
   let nonce=String.sub(random_token()) 0 12 in
   let run=dir/"turns"/nonce in mkdir run;
   let endpoint=string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c)) in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ browser_args root market participant @ [
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
     "--console";(if provider="sh" then "screen" else "raw");"--stdin-null";"--timeout";"240";"--"]@args in

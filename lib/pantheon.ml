@@ -8,10 +8,10 @@ let participant_pairs xs = List.map(fun x -> match String.split_on_char '=' x wi
     if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"opencode";"mini-soma-agent";"sh"]) then fail "unknown provider: %s" provider;
     name,provider | _->fail "participant must be name=provider") xs
 let rendered_plans : (string, float) Hashtbl.t = Hashtbl.create 16
-let render_plan root market =
+let render_plan ?(force=false) root market =
   let c=Resources.config root market and dir=run root market in
   let path=dir/"plan.md" in
-  if Sys.file_exists path && now() -. Option.value ~default:0. (Hashtbl.find_opt rendered_plans path) < 10.
+  if not force && Sys.file_exists path && now() -. Option.value ~default:0. (Hashtbl.find_opt rendered_plans path) < 10.
   then Lwt.return_unit else
   Process.checked ~timeout:20. ~cwd:dir "sh"
     [string(field "pantheon" c)/"integrations/cmux/pantheon-cmux";"render-plan";net root market;
@@ -69,11 +69,32 @@ let prepare root market pantheon kykeon repo goal ci finish pairs =
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
   write(dir/"launch.json") (json_text launch);
   render_plan root market >|= fun () -> [String.trim commit]
+(* The state machine sets this bit after every roster member has voted
+   finish as leader. Older node binaries print the same decision in the
+   canonical status footer, directly before the pool and checkout lines. *)
+let confirmed_finish ?(all=false) root market =
+  let members = Yojson.Safe.Util.to_list (field "participants" (Resources.config root market)) in
+  let confirms = if all then List.for_all else List.exists in
+  finishes root market = "1" && confirms (fun member ->
+    let home = net root market/string (field "name" member) in
+    try
+      let status = json (read (home/"status.json")) and genesis = json (read (home/"genesis.json")) in
+      field "chain_id" status = field "chain_id" genesis &&
+      (match Yojson.Safe.Util.member "finished" status with
+       | `Bool value -> value
+       | `Null ->
+           let lines = String.split_on_char '\n' (read (home/"status.txt")) in
+           let footer = List.rev lines |> List.filter (fun line -> line <> "" && not (String.starts_with ~prefix:"checkout " line)) in
+           (match footer with pool :: marker :: _ -> String.starts_with ~prefix:"pool " pool &&
+               marker = "finished: every agent, as leader, found no more tasks" | _ -> false)
+       | _ -> false)
+    with Sys_error _ | Yojson.Json_error _ | Error _ -> false) members
+
 let node_args root market =
   let c=Resources.config root market and dir=run root market in
   let ci=string(field "ci" c) in
   ["--goal";dir/"GOAL.md";"--bid-window";"120";"--listen";"127.0.0.1";
-    "--deny";"GOAL.md";"--deny";".agora-worker";"--max-llm-calls";"50"] @
+    "--deny";"GOAL.md";"--deny";".agora-worker";"--max-llm-calls";(if finishes root market = "0" then "unlimited" else "50")] @
     (if ci="" then [] else ["--ci-repo";"project";ci;"--ci-sandbox";dir/"ci-runner"])
 let start root market =
   let c=Resources.config root market and dir=run root market in
@@ -163,6 +184,8 @@ let request_workspace root market participant rid =
     "Do not perform the HTTP delivery steps above; Agora handles them. Everything runs inside this unikernel and "^
     "nothing runs on a host: programs it lacks, such as python3 and node, are not available. Use its shell and "^
     "tools (sh, grep, sed, find, jj, ...) and your own file tools. "^
+    "When browser-qa is available and the request needs UI testing, use browser-qa open to visit the assigned "^
+    "running preview and browser-qa eval EXPRESSION to interact with its page. "^
     (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "^
        "(to skip instead, e.g. when the change is already present, leave the files unchanged and give the reason as note) "
      else "Inspect the files as needed and write exactly the JSON answer requested above ")^

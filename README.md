@@ -4,7 +4,7 @@ A local prototype for starting and observing independent **Pantheon markets**
 with **Kykeon coding-agent unikernels** as their participants.
 
 The controller is written in **Soma**. It owns command dispatch, lifecycle,
-worker startup and shutdown, turn budgets, request handling, and recognition
+worker startup and shutdown, provider recovery, request handling, and recognition
 of Pantheon's committed completion. Pantheon alone owns market rules, leader
 decisions, contributions, checks, consensus, and merging. Agora never invents
 approvals or implements a second market.
@@ -100,9 +100,13 @@ service. It makes no model calls. A market is **completable** by default:
 Pantheon's genesis sets `finish=1`, so it finishes once every agent, as leader,
 finds no more tasks, and its model workers have no turn budget, since a cap
 would strand the goal part way. `market create ... --indefinite` sets
-`finish=0` instead: the market runs until it is stopped, and each participant
-is bounded to **20 guest turns**, persisted across worker restarts. Pantheon
-also has its own 50-call node budget either way. A guest turn has a 240-second application timeout. A
+`finish=0` instead. An indefinite market runs until stopped, with unlimited successful
+guest turns and node requests. Provider holds and failure backoff apply to
+each affected participant. Completable markets keep the 50-call node budget.
+After committed completion, maintenance finalizes the plan, stops market
+workers, browsers, coordinator nodes, inbox and workspace service, and
+retains the project and its history. C12 shows the final plan in the market
+workspace. A guest turn has a 240-second application timeout. A
 failed answer never becomes an automatic approval. Explicit terminal agent
 errors stop the worker; an ordinary unsuccessful patch turn can be honestly
 skipped. Recognized transient network failures retain the request for the
@@ -149,8 +153,7 @@ crashed native coordinators, workspace/inbox services, and model workers.
 A crashed Kykeon VM causes its worker to stop; maintenance replaces the worker
 and boots a new VM for its still-open request, restoring the latest Irmin
 checkpoint. Healthy peers keep running. Node homes, keys, chain, repositories,
-capabilities and an indefinite market's persisted 20-turn participant budget
-are retained.
+and capabilities are retained.
 
 A bid turn that leaves the files unchanged is Pantheon's "won't bid": the
 worker posts `/v1/skip` with the agent's note as the reason and keeps running,
@@ -204,9 +207,7 @@ must be installed using Kykeon's profile instructions.
 
 The continued agent must write a fresh reply. Draft replies from a failed turn
 remain in Irmin history but are removed from the resumed working snapshot.
-Retries share the existing **five automatic replacements per role** limit and
-an indefinite market's **20 guest turns per participant** budget; neither is
-reset by restarting maintenance. Temporary rate limiting can retry, while exhausted credits cannot.
+Retries share the existing **five automatic replacements per role** limit, persisted across maintenance restarts. Temporary rate limiting can retry, while exhausted credits cannot.
 Continuation metadata is retained in
 `runtime/ID/participants/NAME/continuation.json`, with the original turn logs.
 
@@ -326,8 +327,7 @@ request:
 The agent's context lives in its session: a restarted VM starts over, with
 the request it had taken still listed by `pantheon-inbox list`. Answer
 requests (drafting, picking, attesting) carry no checkout, so a diplomat
-judges them from the prompt alone. No turn budget applies; Pantheon's own
-`--max-llm-calls` bounds each node's requests.
+judges them from the prompt alone. Indefinite nodes use `--max-llm-calls unlimited`.
 
 Claude's banner names the plan behind the broker's credential when
 `KYKEON_CLAUDE_PLAN` (kykeon's `scripts/agent.sh`) is set in the maintenance
@@ -371,3 +371,28 @@ Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
 [Kykeon](https://github.com/rococompute/kykeon),
 [Irmin](https://github.com/mirage/irmin),
 [simple-ocaml-shell](https://github.com/jsthomas/simple-ocaml-shell).
+
+### QA against a running Soma application
+
+A host operator can publish a preview for a prepared market by running
+`../soma-builder/scripts/serve-preview IMAGE --endpoint-file "$AGORA_HOME/runtime/$MARKET/browser-preview"`.
+Use the market's actual state directory for `AGORA_HOME`. Start the preview
+before the QA turn (before participant startup for durable sessions).
+Both worker modes read this host-owned file at guest launch. Its sole line is
+the app's numeric vmnet address and HTTP port. The agent keeps its usual
+market endpoint and credentials. The preview process owns the file and
+removes it on shutdown. Finish the QA turns before replacing their preview.
+
+The participant can run `browser-qa open`, then
+`browser-qa eval 'document.body.innerText'`, and interact with DOM controls
+in the same tab. The browser starts on demand. The agent's `browser`
+command also returns its CDP URI. Set `KYKEON_VMNET` to an absolute path to
+a Solo5 vmnet launcher with `--tcp-owner`, `--serve-tcp` and `--connect-tcp`; set
+`BROWSER_IMAGE` if the installed browser HVT predates TCP forwarding.
+The preview runner also needs the Solo5 switch's bin directory on PATH.
+
+For a 12-image run, give the market workers, preview runner, accepted app
+and CI the same `SOLO5_VMNET_POOL_DIR` and `SOLO5_VMNET_POOL_SIZE=12`.
+The macOS launcher queues guests when all shared-mode slots are leased.
+This count covers VMs using that pool and mode. A four-agent, four-browser
+run with an accepted app and one candidate occupies ten slots.

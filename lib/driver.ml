@@ -26,6 +26,9 @@ let perform args =
   | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
   | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)
   | ["logs-read";m;p;stream;cursor] -> Lwt.return(Observation.read_logs ~stream root m p cursor)
+  | ["confirmed-finish";m;scope] -> Lwt.return [if Pantheon.confirmed_finish ~all:(scope="all") root m then "yes" else "no"]
+  | ["finish-runtime";m] -> Maintenance.finish root m >|= fun ()->[]
+  | ["final-plan";m] -> Pantheon.render_plan ~force:true root m >|= fun ()->[]
   | ["plan-refresh";m] -> Pantheon.render_plan root m >|= fun ()->[]
   | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
@@ -42,8 +45,11 @@ let perform args =
     Lwt.return []
   | ["defaults"] -> Lwt.return [canonical(source()/"../pantheon");canonical(source()/"../kykeon")]
   | "get"::key -> Store.get root key >|= (function None->[]|Some v->Wire.decode v)
-  | "turn-record"::market::participant::turns ->
-    Store.set root ["turns";market;participant] (Wire.encode turns) >|= fun ()->[]
+  | ["worker-renew";market;participant] ->
+    id market; id participant;
+    let exe = Resources.controller() in Unix.execv exe [|exe;"worker";market;participant|]
+  | ["turn-record";market;participant;rid] ->
+    Store.set root ["turns";market;participant] (Wire.encode [rid]) >|= fun ()->[]
   | "put"::key::values -> Store.set root ["markets";key] (Wire.encode values) >|= fun ()->[]
   | ["config-set";p;k] ->
     let p=canonical p and k=canonical k in

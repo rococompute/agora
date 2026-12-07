@@ -45,7 +45,8 @@ let finished root market participant =
   Lwt.catch (fun ()->
     Pantheon.http root market participant "GET" "/v1/status" "" >|= fun j ->
     let text=match Yojson.Safe.Util.member "status" j with `String s->s|_->"" in
-    List.exists (String.starts_with ~prefix:"finished:") (String.split_on_char '\n' text))
+    List.mem "finished: every agent, as leader, found no more tasks" (String.split_on_char '\n' text) &&
+    Pantheon.confirmed_finish root market)
     (fun _->Lwt.return false)
 
 (* A VM that hangs at boot, or an agent that stops working its inbox, looks
@@ -108,7 +109,7 @@ let run root market participant =
   let token=Pantheon.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider;"--run-dir";run;"--workspace-dir";desk;
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ ["--run-dir";run;"--workspace-dir";desk;
     "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
   (* the session gets this worker's environment for what agent.sh reads, from
      a file: tmux keeps the arguments of the client that started its server,
@@ -116,7 +117,8 @@ let run root market participant =
      the server match a `pkill -f` aimed at C12's bundle (c12-install.sh) *)
   let env=run/"session.env" in
   write env (String.concat "" (List.filter_map (fun k->Option.map (fun v->"export "^k^"="^Filename.quote v^"\n") (Sys.getenv_opt k))
-      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN"]));
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
+       "KYKEON_VMNET";"BROWSER_IMAGE";"BROWSER_ROOTFS";"KYKEON_BROWSER_REPO";"KYKEON_BROWSER_SUBNET";"SOLO5_VMNET_POOL_SIZE";"SOLO5_VMNET_POOL_DIR"]));
   let command=". "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
   kill market participant >>= fun () ->
   tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]

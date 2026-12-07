@@ -35,14 +35,24 @@ refresh_plan (market : string) : bool :=
   | "ok" :: _ => true
   | _ => output (cat market ": plan view unavailable; maintenance continues")
   end.
+finish_runtime (market : string) : bool :=
+  ask ["finish-runtime", market] (fun _ =>
+  ask ["put", market, "finished", "cleaned"] (fun _ => output (cat market ": finished"))).
 reconcile_locked (market : string) : bool :=
-  if refresh_plan market then
   ask ["get", "markets", market] (fun state =>
-  if has "running" state then
+  if has "cleaned" state then true else
+  if has "finished" state then
+    ask ["confirmed-finish", market, "selected"] (fun decision => if has "yes" decision then finish_runtime market else true)
+  else if refresh_plan market then if has "running" state then
     ask ["observe", market] (fun view =>
-    if finished view then ask ["put", market, "finished"] (fun _ => output (cat market ": finished")) else
-    ask ["maintenance-roles", market] (repair_roles market))
-  else true) else false.
+    let stale := match view with "stale" :: _ => true | _ => false end in
+    if finished view || stale then
+      ask ["confirmed-finish", market, if stale then "all" else "selected"] (fun decision =>
+      if has "yes" decision then ask ["final-plan", market] (fun _ =>
+        ask ["put", market, "finished"] (fun _ => finish_runtime market))
+      else ask ["maintenance-roles", market] (repair_roles market))
+    else ask ["maintenance-roles", market] (repair_roles market))
+  else true else false).
 reconcile (market : string) : bool :=
   ask ["lifecycle-lock", market] (fun state =>
   if has "locked" state then
