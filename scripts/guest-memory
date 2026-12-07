@@ -1,0 +1,41 @@
+#!/bin/sh
+# Configure the macOS Solo5 compute pool as the account that runs Agora.
+set -eu
+usage() { echo "Usage: $0 status | set POSITIVE_MiB | off" >&2; exit 2; }
+case "${1:-}" in
+  status|off) [ "$#" = 1 ] || usage ;;
+  set) [ "$#" = 2 ] || usage
+       case "$2" in ''|*[!0-9]*) usage ;; esac
+       [ "$2" -gt 0 ] 2>/dev/null || usage ;;
+  *) usage ;;
+esac
+[ "$(uname -s)" = Darwin ] || { echo "This compute pool requires macOS." >&2; exit 1; }
+pool='/Library/Application Support/Solo5Compute'
+tender="$pool/solo5-hvt"
+if [ ! -d "$pool" ] && [ "$1" != set ]; then
+  echo "Guest memory pool is not configured"
+  exit 0
+fi
+if [ ! -f "$pool/memory.pool" ] && [ "$1" = set ]; then
+  if pgrep -x solo5-hvt >/dev/null; then
+    echo "Stop existing HVT guests before first setup so all guests are accounted for." >&2
+    exit 1
+  fi
+  [ "$(id -u)" != 0 ] || { echo "Run as the Agora account. The script uses sudo only to create its directory." >&2; exit 1; }
+  root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+  src="$root/solo5-mac/solo5"
+  make -C "$src/tenders" TOPDIR="$src" hvt/solo5-hvt
+  codesign --verify "$src/tenders/hvt/solo5-hvt"
+  if [ ! -d "$pool" ]; then
+    sudo install -d -m 700 -o "$(id -un)" "$pool"
+  fi
+  staged=$(mktemp "$pool/.solo5-hvt.XXXXXXXX")
+  trap 'rm -f "$staged"' EXIT
+  install -m 755 "$src/tenders/hvt/solo5-hvt" "$staged"
+  mv -f "$staged" "$tender"
+fi
+case "$1" in
+  set) exec "$tender" "--memory-budget=$2" ;;
+  off) exec "$tender" --memory-budget=off ;;
+  status) exec "$tender" --memory-budget ;;
+esac

@@ -396,3 +396,45 @@ and CI the same `SOLO5_VMNET_POOL_DIR` and `SOLO5_VMNET_POOL_SIZE=12`.
 The macOS launcher queues guests when all shared-mode slots are leased.
 This count covers VMs using that pool and mode. A four-agent, four-browser
 run with an accepted app and one candidate occupies ten slots.
+
+### A shared guest-memory budget on a compute Mac
+
+Run these commands from the Agora checkout as the macOS account that runs
+your markets. The first setup needs a configured sibling `solo5-mac/solo5`
+build tree. Stop existing HVT guests and pause new launches for that first
+setup. The installer builds the signed tender and uses sudo to create a
+private directory for this account. The budget persists across reboots and
+market/service restarts.
+
+```sh
+scripts/guest-memory set 16384   # 16 GiB for all managed HVT guests combined
+scripts/guest-memory status     # live guests, reserved MiB, limit MiB
+scripts/guest-memory off        # remove the ceiling, keep tracking guests
+```
+
+All markets on this Mac share the pool. Kykeon agents (including mini),
+browser guests, CI builds, and Soma previews launched through the project
+scripts use the tender in `/Library/Application Support/Solo5Compute`.
+Direct HVT launches must also use that tender or another budget-aware build.
+Legacy binaries and custom launchers can bypass this application-level cap.
+Keep the pool directory and ledger in place while guests are running.
+An over-budget launch exits with status 75 before allocating guest RAM.
+A resize below current reservations is also refused. Normal termination and
+crashes both free the guest's reservation. The vmnet image-count ceiling
+continues to apply independently.
+
+Set role sizes in the environment that starts Agora maintenance/workers,
+and in the operator's environment for standalone preview/build launches.
+Restart maintenance to pick up environment changes. New guests pick up new
+sizes. The defaults are 4096 MiB for coding agents, shell/CI builders, and
+browsers, and 256 MiB for app boots and previews. The settings are
+`KYKEON_AGENT_MEMORY_MIB`, `KYKEON_BUILD_MEMORY_MIB` (shell guests, defaulting
+to the agent size), `BROWSER_MEMORY_MIB`, and `SOMA_APP_MEMORY_MIB`.
+If four agents each reserve 4096 MiB, a 16 GiB pool has no room for QA or
+CI. Size agents and simultaneous browser/build jobs together, and test your
+chosen guest sizes with your providers and toolchain.
+
+The ceiling measures configured guest RAM after HVT alignment. Leave host
+headroom for macOS, tender overhead, Agora/Pantheon processes and any
+Simulator or Apple VM jobs. Those allocations and host CPU usage are outside
+this budget.

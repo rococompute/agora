@@ -118,6 +118,7 @@ let run root market participant =
   let env=run/"session.env" in
   write env (String.concat "" (List.filter_map (fun k->Option.map (fun v->"export "^k^"="^Filename.quote v^"\n") (Sys.getenv_opt k))
       ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
+       "KYKEON_HVT";"KYKEON_AGENT_MEMORY_MIB";"KYKEON_BUILD_MEMORY_MIB";"BROWSER_MEMORY_MIB";
        "KYKEON_VMNET";"BROWSER_IMAGE";"BROWSER_ROOTFS";"KYKEON_BROWSER_REPO";"KYKEON_BROWSER_SUBNET";"SOLO5_VMNET_POOL_SIZE";"SOLO5_VMNET_POOL_DIR"]));
   let command=". "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
   kill market participant >>= fun () ->
