@@ -44,12 +44,15 @@ let snapshot root disposition =
     let base=["id",str market;"state",`List(List.map str state)] in
     try
       let config=Resources.config root market in
+      let ci=match Yojson.Safe.Util.member "ci" config with `String command->command<>""|_->false in
       let participants=Yojson.Safe.Util.to_list(field "participants" config) |> List.map(fun p->
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
         let all,stopped=browsers root market name in
         `Assoc["name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
-      `Assoc(base@["participants",`List participants])
+      `Assoc(base@["participants",`List participants;"hasBuilds",
+          `Bool(ci ||
+                Observation.build_paths (Resources.runtime root market) <> [])])
     with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
   `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;
     "service",`Assoc["running",`Bool(Maintenance.running root)];"runs",`List runs]

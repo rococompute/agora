@@ -24,6 +24,7 @@ let perform args =
   | ["maintenance-ensure"] -> Lwt.return[Maintenance.ensure root]
   | ["catalog";disposition] -> Catalog.snapshot root disposition >|= fun j->[json_text j]
   | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
+  | ["logs-read";m;"";"builds";cursor] -> Lwt.return(Observation.read_builds root m cursor)
   | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)
   | ["logs-read";m;p;stream;cursor] -> Lwt.return(Observation.read_logs ~stream root m p cursor)
   | ["confirmed-finish";m;scope] -> Lwt.return [if Pantheon.confirmed_finish ~all:(scope="all") root m then "yes" else "no"]

@@ -16,7 +16,21 @@ let () =
     let host=Resources.host() in
     Unix.execv host (Array.of_list(host::"supervise"::owner::"--receipt"::receipt::program::args))
   | _::"workspace-service"::root::market::listen::[] -> Lwt_main.run(Workspaces.serve root market listen)
-  | _::"check"::kykeon::checkout::command::[] ->
+  | _::"check"::kykeon::checkout::command::dest when List.length dest <= 1 ->
+    let receipt=match dest with
+      | [dir] ->
+        Util.mkdir dir;
+        let path=Filename.temp_file ~temp_dir:dir "market-ci." "" in
+        let ch=open_out_bin path in
+        Printf.fprintf ch "Build started on %s at %s UTC\n%!" (Unix.gethostname())
+          (let t=Unix.gmtime(Unix.time()) in Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d"
+            (t.tm_year+1900) (t.tm_mon+1) t.tm_mday t.tm_hour t.tm_min t.tm_sec);
+        Some ch
+      | _ -> None in
+    let record text=Option.iter(fun ch->output_string ch text;flush ch) receipt in
+    let finished=ref false in
+    at_exit(fun ()->if not !finished then record "Build interrupted before a result\n";
+      Option.iter close_out_noerr receipt);
     (* CI runs a bid's own code, so it runs in a Kykeon guest like every agent
        turn: the checkout is copied into the workspace, nothing comes back,
        and the guest's exit status is the verdict. Nothing runs on the host. *)
@@ -39,7 +53,9 @@ let () =
         | Some rest -> String.concat "\n" (until [] rest)
         | None -> let n=List.length lines in String.concat "\n" (List.filteri(fun i _->i>=n-40) lines) in
       let timed_out=contains (r.stdout^r.stderr) "] timeout after " in
+      record (output^"\n");
       print_string output;
-      if timed_out then (prerr_endline "agora: the check timed out in its Kykeon guest (180 s)";124) else r.code) in exit code
+      if timed_out then (prerr_endline "agora: the check timed out in its Kykeon guest (180 s)";124) else r.code) in
+    record (Printf.sprintf "Build exited with status %d\n" code); finished:=true; exit code
   | _ -> prerr_endline "agora-host: internal adapter command";exit 2
   with e -> prerr_endline ("agora-host: "^Printexc.to_string e);exit 2

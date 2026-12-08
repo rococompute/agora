@@ -87,6 +87,8 @@ service_dispatch (args : list string) : bool :=
   | ["service", "ensure"] => ask ["maintenance-ensure"] show
   | ["service", "snapshot", "--json"] => ask ["catalog", "snapshot"] show
   | ["service", "watch"] => dashboard 1000000000
+  | ["market", "watch-builds", market] =>
+      if output (cat "Builds for " market) then logs 1000000000 market "" "builds" "" else false
   | ["participant", "watch", market, participant] => logs 1000000000 market participant "all" ""
   | ["participant", "watch", market, participant, "--agent"] =>
       (** a durable participant's terminal, read-only; else its logs *)

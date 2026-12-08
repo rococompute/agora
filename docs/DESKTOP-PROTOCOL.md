@@ -23,6 +23,13 @@ Both commands return one JSON object on stdout:
 }
 ```
 
+A run with CI configured or retained build logs reports `hasBuilds: true`.
+Its market observer runs `agora market watch-builds MARKET` to follow the 32 most recently updated
+local and remote build logs. Each invocation owns a separate text file under
+`runtime/MARKET/verification/` named `market-build.ID` or `market-ci.ID`.
+Runners write their host, output and result there on the coordinator so a
+desktop can follow builds after the VM exits or the desktop reconnects.
+
 Each participant's `browsers` array lists retained browser session IDs.
 The optional `stoppedBrowsers` array lists the subset whose launcher stopped, whose startup failed, or whose viewer closed.
 Kykeon holds a per-session file lock while the viewer is alive, so Agora can
