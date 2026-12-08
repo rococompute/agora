@@ -171,11 +171,10 @@ answer is sent, maintenance replaces the worker, and the replacement retries the
 request while it is open; Pantheon's own timeout moves the market on otherwise.
 
 Clean exits, application-error halts, exhausted workers, intentional market
-stops and currently committed market completion are not restarted. Failures
-have exponential backoff and at most **five automatic replacements per role**,
-persisted across maintenance restarts in `runtime/ID/restarts/`. Inspect those
-records and `service.log` when a process remains stopped. The limit is not
-automatically reset by restarting maintenance. Start/stop operations and repairs
+stops and currently committed market completion are not restarted. Maintenance retries eligible failures indefinitely.
+The delay doubles from two seconds to a maximum of 32 seconds per role.
+Attempt counts and next retry times persist in `runtime/ID/restarts/`.
+Start/stop operations and repairs
 share a per-market lifecycle lock; only one maintenance daemon may run per
 state directory.
 
@@ -215,7 +214,7 @@ must be installed using Kykeon's profile instructions.
 
 The continued agent must write a fresh reply. Draft replies from a failed turn
 remain in Irmin history but are removed from the resumed working snapshot.
-Retries share the existing **five automatic replacements per role** limit, persisted across maintenance restarts. Temporary rate limiting can retry, while exhausted credits cannot.
+Transient failures follow the same per-role retry schedule. Temporary rate limiting can retry, while exhausted credits cannot.
 Continuation metadata is retained in
 `runtime/ID/participants/NAME/continuation.json`, with the original turn logs.
 
@@ -319,7 +318,7 @@ Both voting markets and standing (`--durable`) markets use these sessions.
   agent running.
 - **Its worker keeps the session.** If the VM exits, the worker records the
   screen in `participants/NAME/durable/console.log`, ends, and maintenance
-  restarts it (at most 5 times); the restart moves that screen to
+  restarts it, moving that screen to
   `durable-previous.log`. A request the dead VM had taken comes back to the
   new session's first `pantheon-inbox wait`. A VM can also hang without
   exiting (at boot, say), and then its pane looks alive: so the worker

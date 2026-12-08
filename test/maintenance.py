@@ -123,6 +123,13 @@ try:
     attempts = json.loads((runtime / "restarts/node-sh-1.json").read_text())["attempts"]
     check("restart accounting survives service restart", attempts == 2)
 
+    retry = runtime / "restarts/node-sh-1.json"
+    retry.write_text(json.dumps({"attempts": 5, "due": 0}))
+    old = receipt("node-sh-1")
+    os.kill(old["child"], signal.SIGKILL)
+    wait(lambda: replaced("node-sh-1", old["pid"]))
+    check("a node with five prior attempts recovers again", json.loads(retry.read_text())["attempts"] == 6)
+
     cli("market", "stop", "calc")
     started = False
     time.sleep(2)

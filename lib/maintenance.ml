@@ -1,4 +1,4 @@
-(* Host facts and operations. Restart eligibility, timing and retry limits
+(* Host facts and operations. Restart eligibility and timing
    are defined in core/maintenance.soma, not in this adapter. *)
 open Util
 let locks : (string,Unix.file_descr) Hashtbl.t = Hashtbl.create 8

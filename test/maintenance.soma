@@ -2,19 +2,20 @@ Import core.policy core.controller core.maintenance.
 Require Soma.Host.
 check (name : string) (ok : bool) : string := cat (if ok then "ok " else "FAIL ") name.
 checks : list string := [
-  check "healthy process is left alone" (seq (repair_decision "running" 0 0 100) "leave"),
-  check "clean exit is not restarted" (seq (repair_decision "clean" 0 0 100) "leave"),
-  check "application halt is not restarted" (seq (repair_decision "halted" 0 0 100) "leave"),
-  check "explicit network failure can be continued" (seq (repair_decision "transient" 0 0 100) "restart"),
-  check "network continuation respects retry limit" (seq (repair_decision "transient" 5 0 100) "exhausted"),
-  check "untracked legacy node is not guessed" (seq (repair_decision "unmanaged" 0 0 100) "leave"),
-  check "crashed process is restarted" (seq (repair_decision "crashed" 0 0 100) "restart"),
-  check "owned orphan is cleaned before replacement" (seq (repair_decision "orphan" 0 0 100) "restart"),
-  check "missing infrastructure is restarted" (seq (repair_decision "missing" 0 0 100) "restart"),
-  check "retry waits for due time" (seq (repair_decision "crashed" 1 102 101) "backoff"),
-  check "retry resumes at due time" (seq (repair_decision "crashed" 1 102 102) "restart"),
-  check "persistent attempt budget stops crash loops" (seq (repair_decision "crashed" 5 0 100) "exhausted"),
-  check "healthy process does not consume attempt budget" (seq (repair_decision "running" 5 0 100) "leave"),
+  check "healthy process is left alone" (seq (repair_decision "running" 0 100) "leave"),
+  check "clean exit is not restarted" (seq (repair_decision "clean" 0 100) "leave"),
+  check "application halt is not restarted" (seq (repair_decision "halted" 0 100) "leave"),
+  check "explicit network failure can be continued" (seq (repair_decision "transient" 0 100) "restart"),
+  check "untracked legacy node is not guessed" (seq (repair_decision "unmanaged" 0 100) "leave"),
+  check "crashed process is restarted" (seq (repair_decision "crashed" 0 100) "restart"),
+  check "owned orphan is cleaned before replacement" (seq (repair_decision "orphan" 0 100) "restart"),
+  check "missing infrastructure is restarted" (seq (repair_decision "missing" 0 100) "restart"),
+  check "retry waits for due time" (seq (repair_decision "crashed" 102 101) "backoff"),
+  check "retry resumes at due time" (seq (repair_decision "crashed" 102 102) "restart"),
+  check "initial retry waits two seconds" (retry_delay 1 =? 2),
+  check "fourth retry waits sixteen seconds" (retry_delay 4 =? 16),
+  check "sixth retry waits thirty-two seconds" (retry_delay 6 =? 32),
+  check "later retries keep a bounded delay" (retry_delay 100 =? 32),
   check "decimal state parses correctly" (number "12345" =? 12345)
 ].
 main := Host.print_lines checks.
