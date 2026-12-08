@@ -24,8 +24,9 @@ Both commands return one JSON object on stdout:
 ```
 
 Each participant's `browsers` array lists retained browser session IDs.
-The optional `stoppedBrowsers` array lists the subset whose launcher recorded
-a stop. A desktop closes those viewers on refresh. Keeping their IDs and logs
+The optional `stoppedBrowsers` array lists the subset whose launcher stopped, whose startup failed, or whose viewer closed.
+Kykeon holds a per-session file lock while the viewer is alive, so Agora can
+also detect an abrupt exit. A desktop closes those viewers on refresh. Keeping their IDs and logs
 allows the desktop to reconcile restored tabs after a relaunch.
 
 Snapshot reads use disposition `snapshot`. The catalog contains roster and

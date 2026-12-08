@@ -2,6 +2,7 @@
 """Desktop control contract: singleton ensure, retained catalog, read-only logs.
 No coding agents, model calls, or VMs are started.
 """
+import fcntl
 import json
 import shutil
 import os
@@ -59,6 +60,21 @@ try:
     runs = again["runs"]
     check("catalog includes retained runs and all participant profiles", runs[0]["id"] == "retained" and [p["name"] for p in runs[0]["participants"]] == ["alpha", "beta"])
     runtime = directory / "state/runtime/retained"
+    browser_dir = runtime / "participants/alpha/browsers"
+    browser_dir.mkdir(exist_ok=True)
+    session = "ab" * 16
+    (browser_dir / (session + ".log")).write_text("2026-12-08T06:29:20Z Browser launcher started\n")
+    def stopped_sessions():
+        snapshot = json.loads(cli("service", "snapshot", "--json"))
+        return snapshot["runs"][0]["participants"][0]["stoppedBrowsers"]
+    lease = browser_dir / (session + ".viewer-lease")
+    with lease.open("xb") as owner:
+        fcntl.lockf(owner, fcntl.LOCK_EX)
+        check("a live viewer can be restored", session not in stopped_sessions())
+    check("a released viewer lease retires a tab even without a launcher exit", session in stopped_sessions())
+    lease.unlink()
+    (browser_dir / (session + ".html")).write_text("<body>Browser session ended</body>")
+    check("a previously ended viewer is retired on first snapshot", session in stopped_sessions())
     plan = runtime / "plan.md"
     check("native Markdown plan preserves Pantheon disclosure blocks", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" in plan.read_text() and "<summary>Details</summary>" in plan.read_text())
     token = (runtime / "participants/alpha/workspace-token").read_text()

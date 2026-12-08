@@ -2,15 +2,27 @@
 open Util
 open Lwt.Infix
 (* Kykeon writes a few lifecycle lines per session, separate from its frame stream. *)
-let browser_stopped path =
+let viewer_lease_released path =
+  try
+    let fd = Unix.openfile path [Unix.O_RDONLY] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      Unix.lockf fd Unix.F_TEST 0; true)
+  with Unix.Unix_error _ -> false
+
+let browser_stopped base =
   let is_stop line =
     let event = match String.index_opt line ' ' with
       | Some i -> String.sub line (i+1) (String.length line-i-1)
       | None -> "" in
+    event = "Chromium startup failed" ||
     String.starts_with ~prefix:"Browser launcher stopped (status " event &&
     String.ends_with ~suffix:")" event in
-  try List.exists is_stop (String.split_on_char '\n' (read path))
-  with Sys_error _ -> false
+  viewer_lease_released (base^".viewer-lease") ||
+  (try List.exists is_stop (String.split_on_char '\n' (read (base^".log")))
+   with Sys_error _ -> false) ||
+  (* Older Kykeon viewers atomically replace their page on shutdown. *)
+  (try String.ends_with ~suffix:"Browser session ended</body>" (read (base^".html"))
+   with Sys_error _ -> false)
 
 let browsers root market participant =
   let dir = Resources.runtime root market/"participants"/participant/"browsers" in
@@ -22,7 +34,7 @@ let browsers root market participant =
         | '0'..'9' | 'a'..'f' -> true | _ -> false) id -> Some id
     | _ -> None) |> List.sort String.compare in
   List.map str ids, List.filter_map (fun id ->
-    if browser_stopped (dir/(id^".log")) then Some(str id) else None) ids
+    if browser_stopped (dir/id) then Some(str id) else None) ids
 
 let snapshot root disposition =
   Store.list root ["markets"] >>= fun ids ->
