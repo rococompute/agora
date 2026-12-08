@@ -19,9 +19,10 @@ are intended to shrink as Soma gains the necessary facilities. The tiny
 - One native Soma Agora controller, invoked through `./agora`.
 - A real native Pantheon coordinator for each participant, using Pantheon's
   standalone integration and authenticated inboxes.
-- A Kykeon unikernel booted for each model turn, with its own rootfs/run dir.
+- One persistent Kykeon unikernel per participant by default. With
+  `--disposable-agents`, each request boots a fresh VM.
 - A versioned **Irmin filesystem store** with a private branch for each
-  market/participant; the guest restores and checkpoints its workspace there.
+  market/participant. Disposable guests restore and checkpoint their workspaces there.
 - An OSH adapter, used only by the operator's `workspace shell`. Upstream's
   actual parser and command AST are vendored, pinned, and attributed in
   [vendor/osh/UPSTREAM.json](vendor/osh/UPSTREAM.json). Nothing an agent
@@ -86,7 +87,9 @@ its next refresh.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
-providers: `claude`, `codex`, `grok`, `muse`, `pi`, `opencode`, `mini-soma-agent` (ChatGPT-backed, one guest per turn), and model-free `sh`; Pantheon needs
+providers for persistent participants are `claude`, `codex`, `grok`, and `muse`.
+Use `--disposable-agents` for the older one-guest-per-request worker mode, which
+also supports `pi`, `opencode`, `mini-soma-agent`, and model-free `sh`. Pantheon needs
 at least one participant. A single participant is a **monopoly**, responsible
 for contributions, self-review, checks and merging until done. For example,
 add only `--participant codex-1=codex` when creating a market.
@@ -96,17 +99,19 @@ require one independent attestor. Four or more retain Pantheon's BFT quorum
 policy. Names have a 32-character limit.
 
 `market start ID --no-agents` starts only coordinators and the workspace
-service. It makes no model calls. A market is **completable** by default:
+service. It makes no model calls. A new market uses persistent agent VMs and is **completable** by default.
 Pantheon's genesis sets `finish=1`, so it finishes once every agent, as leader,
 finds no more tasks, and its model workers have no turn budget, since a cap
-would strand the goal part way. `market create ... --indefinite` sets
-`finish=0` instead. An indefinite market runs until stopped, with unlimited successful
+would strand the goal part way. `market create ... --durable` keeps the market
+and its persistent agents running until stopped. It sets
+`finish=0`. The existing `--indefinite` spelling also disables completion and
+can be combined with `--disposable-agents`. A standing market allows unlimited successful
 guest turns and node requests. Provider holds and failure backoff apply to
 each affected participant. Completable markets keep the 50-call node budget.
 After committed completion, maintenance finalizes the plan, stops market
 workers, browsers, coordinator nodes, inbox and workspace service, and
 retains the project and its history. C12 shows the final plan in the market
-workspace. A guest turn has a 240-second application timeout. A
+workspace. In disposable-agent mode, a guest turn has a 240-second application timeout. A
 failed answer never becomes an automatic approval. Explicit terminal agent
 errors stop the worker; an ordinary unsuccessful patch turn can be honestly
 skipped. Recognized transient network failures retain the request for the
@@ -294,9 +299,8 @@ this CI must not be used to certify memory-size bids.
 
 ### Durable agents: diplomats in long-lived VMs
 
-`market create ... --durable` runs each participant as its node's diplomat,
-the way Pantheon's diplomats ran in Lima VMs, instead of one disposable VM per
-request:
+By default, each participant runs as its node's diplomat in a persistent VM.
+Both voting markets and standing (`--durable`) markets use these sessions.
 
 - **One VM per participant, for the whole market.** Its agent's CLI runs in
   interactive mode (claude, codex, grok or muse; pi and opencode have no

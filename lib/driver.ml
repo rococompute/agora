@@ -55,19 +55,14 @@ let perform args =
     let p=canonical p and k=canonical k in
     Store.set root ["config"] (Wire.encode[p;k]) >|= fun ()->[]
   | ["markets"] -> Store.list root ["markets"]
-  | "prepare"::market::p::k::repo::goal::ci::finish::members ->
-    lock root (fun ()->Pantheon.prepare root market p k repo goal ci finish members)
+  | "prepare"::market::p::k::repo::goal::ci::finish::mode::members ->
+    lock root (fun ()->Pantheon.prepare root market p k repo goal ci finish mode members)
   | ["finishes";m] -> Lwt.return[Pantheon.finishes root m]
   | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
   | ["nodes-stop";m] ->
     if not(Sys.file_exists(Resources.runtime root m/"launch.json")) then Lwt.return["no nodes: the market has no launch configuration"] else
     Durable.stop_all root m >>= fun ()->Pantheon.stop root m >|= fun s->[s]
   | ["teardown";m] -> Teardown.run root m
-  | ["mode-set";m;mode] ->
-    if not(List.mem mode ["disposable";"durable"]) then fail "unknown agent mode %s (disposable or durable)" mode;
-    let path=Resources.runtime root m/"launch.json" in
-    let c=Yojson.Safe.Util.to_assoc(json(read path)) |> List.remove_assoc "mode" in
-    write path (json_text(`Assoc(c@["mode",str mode])));Lwt.return []
   | ["mode";m] -> Lwt.return[if Durable.enabled(Resources.config root m) then "durable" else "disposable"]
   | ["durable";m;p] -> Durable.run root m p
   | ["attach";m;p] -> Durable.attach root m p

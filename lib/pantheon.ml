@@ -26,12 +26,16 @@ let finishes root market =
     (match Yojson.Safe.Util.(genesis |> member "params" |> member "finish") with
      | `String "1" | `Int 1 -> "1" | _ -> "0")
   | [] -> fail "market has no participants"
-let prepare root market pantheon kykeon repo goal ci finish pairs =
+let prepare root market pantheon kykeon repo goal ci finish mode pairs =
   id market;
   if not(List.mem finish ["0";"1"]) then fail "finish must be 0 or 1";
   let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
   let participants=participant_pairs pairs in
   if participants=[] then fail "Pantheon requires at least one participant";
+  if not(List.mem mode ["durable";"disposable"]) then fail "unknown agent mode: %s" mode;
+  if mode="durable" then List.iter (fun (_,provider)->
+    if not(List.mem provider ["claude";"codex";"grok";"muse"]) then
+      fail "%s requires --disposable-agents; persistent sessions support claude, codex, grok, and muse" provider) participants;
   let names=List.map fst participants in
   if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
   let dir=run root market in
@@ -64,7 +68,7 @@ let prepare root market pantheon kykeon repo goal ci finish pairs =
   write(dir/"capabilities.json") (json_text(`List caps));
   let helper=Resources.host() in
   write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check "^Filename.quote kykeon^" \"$2\" \"$3\"\n");Unix.chmod(dir/"ci-runner") 0o755;
-  let launch=`Assoc["pantheon",str pantheon;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
+  let launch=`Assoc["mode",str mode;"pantheon",str pantheon;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
   write(dir/"launch.json") (json_text launch);

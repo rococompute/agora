@@ -73,7 +73,7 @@ try:
     command("git", "-c", "user.name=Agora", "-c", "user.email=agora@localhost",
             "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture", cwd=seed)
     cli("init")
-    cli("market", "create", "calc", "--repo", seed, "--goal", goal,
+    cli("market", "create", "calc", "--disposable-agents", "--repo", seed, "--goal", goal,
         "--participant", "sh-1=sh", "--participant", "sh-2=sh")
     started = True
     cli("market", "start", "calc", "--no-agents")
@@ -132,7 +132,7 @@ try:
     # Teardown: everything of the market ends (including what lost its
     # supervisor), its records and files go, and maintenance, still running,
     # restarts nothing.
-    cli("market", "create", "gone", "--repo", seed, "--goal", goal,
+    cli("market", "create", "gone", "--disposable-agents", "--repo", seed, "--goal", goal,
         "--participant", "sh-1=sh", "--participant", "sh-2=sh")
     started, active_market = True, "gone"
     gone = directory / "state/runtime/gone"
@@ -171,7 +171,7 @@ try:
         # Fresh market: standalone intentionally clears inboxes on a full
         # stop/start. Crash maintenance never invokes that full setup path.
         active_market = "vm-calc"
-        cli("market", "create", active_market, "--repo", seed, "--goal", goal,
+        cli("market", "create", active_market, "--disposable-agents", "--repo", seed, "--goal", goal,
             "--participant", "sh-1=codex", "--participant", "sh-2=codex")
         runtime = directory / "state/runtime" / active_market
         config_path = runtime / "launch.json"

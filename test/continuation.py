@@ -79,7 +79,7 @@ try:
     cases += [("pi", "permanent"), ("codex", "quiet")]
     for provider, mode in cases:
         market = f"{provider}-{mode}"
-        cli("market", "create", market, "--repo", seed, "--goal", goal, "--participant", f"agent={provider}")
+        cli("market", "create", market, "--disposable-agents", "--repo", seed, "--goal", goal, "--participant", f"agent={provider}")
         runtime = directory / "state/runtime" / market
         launch = runtime / "launch.json"
         config = json.loads(launch.read_text())

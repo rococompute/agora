@@ -42,7 +42,7 @@ try:
     command("git", "add", ".", cwd=seed)
     command("git", "-c", "user.name=Agora", "-c", "user.email=agora@localhost", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture", cwd=seed)
     cli("init")
-    cli("market", "create", "retained", "--repo", seed, "--goal", goal, "--participant", "alpha=sh", "--participant", "beta=sh")
+    cli("market", "create", "retained", "--disposable-agents", "--repo", seed, "--goal", goal, "--participant", "alpha=sh", "--participant", "beta=sh")
     processes = [subprocess.Popen([here / "agora", "service", "ensure", "--json"], cwd=here, env=env, text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(6)]
     values = []

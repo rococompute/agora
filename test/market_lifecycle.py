@@ -27,10 +27,29 @@ with tempfile.TemporaryDirectory(prefix="agora-lifecycle-") as tmp:
         subprocess.run(["git", *args], cwd=seed, check=True)
 
     cli("init")
-    for market, flags in [("complete", []), ("standing", ["--indefinite"])]:
+    for name, flags, finish in [
+        ("per-request", ["--disposable-agents"], "1"),
+        ("standing-per-request", ["--indefinite", "--disposable-agents"], "0"),
+    ]:
+        cli("market", "create", name, "--repo", seed, "--goal", seed / "GOAL.md",
+            "--participant", "shell=sh", *flags)
+        runtime = root / "state/runtime" / name
+        assert json.loads((runtime / "launch.json").read_text())["mode"] == "disposable"
+        assert str(json.loads((runtime / "net/shell/genesis.json").read_text())["params"]["finish"]) == finish
+
+    for flags in [[], ["--durable", "--disposable-agents"]]:
+        result = subprocess.run([here / "agora", "market", "create", "bad", "--repo", seed,
+                                 "--goal", seed / "GOAL.md", "--participant", "shell=sh", *flags],
+                                env=env, text=True, capture_output=True)
+        assert result.returncode and "--disposable-agents" in result.stderr
+        assert not (root / "state/runtime/bad").exists()
+
+    for market, flags in [("complete", []), ("standing", ["--durable"]), ("alias", ["--indefinite"])]:
         cli("market", "create", market, "--repo", seed, "--goal", seed / "GOAL.md",
-            "--participant", "one=sh", "--participant", "two=sh", *flags)
+            "--participant", "one=claude", "--participant", "two=codex", *flags)
         runtime = root / "state/runtime" / market
+        assert json.loads((runtime / "launch.json").read_text())["mode"] == "durable"
+        assert str(json.loads((runtime / "net/one/genesis.json").read_text())["params"]["finish"]) == ("0" if flags else "1")
         cli("market", "start", market, "--no-agents")
         try:
             receipt = json.loads((runtime / "processes/node-one.json").read_text())

@@ -82,7 +82,7 @@ try:
             "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture", cwd=seed)
     cli("init")
     for market in ("alpha", "beta"):
-        args = ["market", "create", market, "--repo", seed, "--goal", goal, "--ci", "sh test.sh"]
+        args = ["market", "create", market, "--disposable-agents", "--repo", seed, "--goal", goal, "--ci", "sh test.sh"]
         for i in range(1, 5):
             args += ["--participant", f"sh-{i}=sh"]
         result = cli(*args)
