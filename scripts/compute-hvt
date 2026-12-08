@@ -278,7 +278,7 @@ def place(args):
         for host in config['runners']:
             command = shlex.join([host['receiver'], '--receive', host['tender']])
             with subprocess.Popen(['tailscale','ssh',host['ssh'],command], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE) as ssh:
+                                  stdout=subprocess.PIPE, start_new_session=True) as ssh:
                 kind = None
                 lease = None
                 try:
@@ -322,7 +322,12 @@ def place(args):
                 finally:
                     if lease is not None:
                         lease.close()
-                    ssh.terminate()
+                    # tailscale ssh can leave an OpenSSH child holding the CI
+                    # output pipe, even after its launcher exits.
+                    try:
+                        os.killpg(ssh.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
         if not announced:
             print(f'Agora: waiting for a host with {memory} MiB free', file=sys.stderr, flush=True)
             announced = True
@@ -330,12 +335,12 @@ def place(args):
 
 
 if __name__ == '__main__':
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGHUP, terminate)
     if sys.argv[1:2] == ['--receive']:
         # Binary protocol on stdout; diagnostics on stderr.
-        def terminate(signum, _frame):
-            raise SystemExit(128 + signum)
-        signal.signal(signal.SIGTERM, terminate)
-        signal.signal(signal.SIGHUP, terminate)
         try:
             serve(sys.argv[2])
         finally:

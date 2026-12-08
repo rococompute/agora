@@ -24,7 +24,13 @@ class Placement(unittest.TestCase):
                 path.write_text(script)
                 path.chmod(0o700)
                 return str(path)
-            ssh = executable('tailscale', '#!/bin/sh\nexec sh -c "$3"\n')
+            # A declined probe leaves a transport helper holding stderr.
+            ssh = executable('tailscale', """#!/bin/sh
+if [ "$2" = user@first ]; then
+    sleep 20 </dev/null >/dev/null &
+fi
+exec sh -c "$3"
+""")
             self.assertTrue(Path(ssh).is_file())
             local = executable('local', '#!/bin/sh\necho "guests=1 reserved_mib=64 limit_mib=64"\n')
             tender = executable('runner', """#!/usr/bin/env python3
@@ -60,7 +66,7 @@ sys.exit(17)
                 args = [SELECTOR,f'--net:service=@{device.fileno()}','--mem=128',
                         '--block:rootfs='+str(disk),'--',image]
                 with subprocess.Popen(args,env=env,pass_fds=(device.fileno(),),
-                                      stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
+                                      stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
                     try:
                         self.assertEqual(client.recv(100),b'outgoing')
                         client.send(b'incoming')
