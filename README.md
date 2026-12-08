@@ -396,10 +396,9 @@ the app's numeric vmnet address and HTTP port. The agent keeps its usual
 market endpoint and credentials. The preview process owns the file and
 removes it on shutdown. Finish the QA turns before replacing their preview.
 
-The participant can run `browser-qa open`, then
-`browser-qa eval 'document.body.innerText'`, and interact with DOM controls
-in the same tab. The browser starts on demand. The agent's `browser`
-command also returns its CDP URI. Set `KYKEON_VMNET` to an absolute path to
+The participant runs `browser` to start Chromium on demand and obtain its CDP
+WebSocket URI. Connect a CDP client inside the participant VM to that URI and
+open `$BROWSER_PREVIEW_URL` in a page target. Set `KYKEON_VMNET` to an absolute path to
 a Solo5 vmnet launcher with `--tcp-owner`, `--serve-tcp` and `--connect-tcp`; set
 `BROWSER_IMAGE` if the installed browser HVT predates TCP forwarding.
 The preview runner also needs the Solo5 switch's bin directory on PATH.

@@ -188,8 +188,8 @@ let request_workspace root market participant rid =
     "Do not perform the HTTP delivery steps above; Agora handles them. Everything runs inside this unikernel and "^
     "nothing runs on a host: programs it lacks, such as python3 and node, are not available. Use its shell and "^
     "tools (sh, grep, sed, find, jj, ...) and your own file tools. "^
-    "When browser-qa is available and the request needs UI testing, use browser-qa open to visit the assigned "^
-    "running preview and browser-qa eval EXPRESSION to interact with its page. "^
+    "For UI testing with an assigned preview, run browser for the CDP WebSocket endpoint. "^
+    "Connect from this guest and open $BROWSER_PREVIEW_URL in a page target. "^
     (if kind="patch" then "Edit the actual files, run checks if available, and write JSON {\"title\":\"...\",\"note\":\"...\"} "^
        "(to skip instead, e.g. when the change is already present, leave the files unchanged and give the reason as note) "
      else "Inspect the files as needed and write exactly the JSON answer requested above ")^
