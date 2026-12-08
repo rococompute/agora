@@ -1,14 +1,28 @@
 (* Read-only desktop/control-plane facts. No tokens, prompts, or model calls. *)
 open Util
 open Lwt.Infix
+(* Kykeon writes a few lifecycle lines per session, separate from its frame stream. *)
+let browser_stopped path =
+  let is_stop line =
+    let event = match String.index_opt line ' ' with
+      | Some i -> String.sub line (i+1) (String.length line-i-1)
+      | None -> "" in
+    String.starts_with ~prefix:"Browser launcher stopped (status " event &&
+    String.ends_with ~suffix:")" event in
+  try List.exists is_stop (String.split_on_char '\n' (read path))
+  with Sys_error _ -> false
+
 let browsers root market participant =
   let dir = Resources.runtime root market/"participants"/participant/"browsers" in
-  if not (Sys.file_exists dir) then [] else
+  if not (Sys.file_exists dir) then [],[] else
+  let ids =
   Sys.readdir dir |> Array.to_list |> List.filter_map (fun file ->
     match (if Filename.check_suffix file ".log" then Some (Filename.chop_suffix file ".log") else None) with
     | Some id when String.length id = 32 && String.for_all (function
         | '0'..'9' | 'a'..'f' -> true | _ -> false) id -> Some id
-    | _ -> None) |> List.sort String.compare |> List.map str
+    | _ -> None) |> List.sort String.compare in
+  List.map str ids, List.filter_map (fun id ->
+    if browser_stopped (dir/(id^".log")) then Some(str id) else None) ids
 
 let snapshot root disposition =
   Store.list root ["markets"] >>= fun ids ->
@@ -21,7 +35,8 @@ let snapshot root disposition =
       let participants=Yojson.Safe.Util.to_list(field "participants" config) |> List.map(fun p->
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
-        `Assoc["name",str name;"provider",field "provider" p;"browsers",`List(browsers root market name);"process",str(Resources.condition receipt)]) in
+        let all,stopped=browsers root market name in
+        `Assoc["name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
       `Assoc(base@["participants",`List participants])
     with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
   `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;

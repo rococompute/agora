@@ -18,10 +18,15 @@ Both commands return one JSON object on stdout:
   "runs": [{
     "id": "calc",
     "state": ["stopped"],
-    "participants": [{"name": "codex-1", "provider": "codex", "process": "missing"}]
+    "participants": [{"name": "codex-1", "provider": "codex", "process": "missing", "browsers": [], "stoppedBrowsers": []}]
   }]
 }
 ```
+
+Each participant's `browsers` array lists retained browser session IDs.
+The optional `stoppedBrowsers` array lists the subset whose launcher recorded
+a stop. A desktop closes those viewers on refresh. Keeping their IDs and logs
+allows the desktop to reconcile restored tabs after a relaunch.
 
 Snapshot reads use disposition `snapshot`. The catalog contains roster and
 process facts, not capabilities, prompts, keys or source contents. Consumers
