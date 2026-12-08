@@ -22,6 +22,7 @@ let () =
         Util.mkdir dir;
         let path=Filename.temp_file ~temp_dir:dir "market-ci." "" in
         let ch=open_out_bin path in
+        Unix.lockf (Unix.descr_of_out_channel ch) Unix.F_TLOCK 0;
         Printf.fprintf ch "Build started on %s at %s UTC\n%!" (Unix.gethostname())
           (let t=Unix.gmtime(Unix.time()) in Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d"
             (t.tm_year+1900) (t.tm_mon+1) t.tm_mday t.tm_hour t.tm_min t.tm_sec);

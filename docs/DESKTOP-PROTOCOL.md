@@ -27,6 +27,10 @@ A run with CI configured or retained build logs reports `hasBuilds: true`.
 Its market observer runs `agora market watch-builds MARKET` to follow the 32 most recently updated
 local and remote build logs. Each invocation owns a separate text file under
 `runtime/MARKET/verification/` named `market-build.ID` or `market-ci.ID`.
+The run reports `building: true` while any runner holds an exclusive POSIX
+record lock from byte zero through EOF on its log. A runner holds the lock
+through completion. A process exit also releases it. Desktops show the
+Builds panel only while the run is building.
 Runners write their host, output and result there on the coordinator so a
 desktop can follow builds after the VM exits or the desktop reconnects.
 

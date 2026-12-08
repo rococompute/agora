@@ -2,12 +2,13 @@
 open Util
 open Lwt.Infix
 (* Kykeon writes a few lifecycle lines per session, separate from its frame stream. *)
-let viewer_lease_released path =
+let lease_held path =
   try
     let fd = Unix.openfile path [Unix.O_RDONLY] 0 in
     Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-      Unix.lockf fd Unix.F_TEST 0; true)
-  with Unix.Unix_error _ -> false
+      try Unix.lockf fd Unix.F_TEST 0; Some false with
+      | Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) -> Some true)
+  with Unix.Unix_error _ -> None
 
 let browser_stopped base =
   let is_stop line =
@@ -17,7 +18,7 @@ let browser_stopped base =
     event = "Chromium startup failed" ||
     String.starts_with ~prefix:"Browser launcher stopped (status " event &&
     String.ends_with ~suffix:")" event in
-  viewer_lease_released (base^".viewer-lease") ||
+  lease_held (base^".viewer-lease") = Some false ||
   (try List.exists is_stop (String.split_on_char '\n' (read (base^".log")))
    with Sys_error _ -> false) ||
   (* Older Kykeon viewers atomically replace their page on shutdown. *)
@@ -50,9 +51,9 @@ let snapshot root disposition =
         let receipt=Resources.process_path root market ("worker-"^name) in
         let all,stopped=browsers root market name in
         `Assoc["name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
-      `Assoc(base@["participants",`List participants;"hasBuilds",
-          `Bool(ci ||
-                Observation.build_paths (Resources.runtime root market) <> [])])
+      let builds=Observation.build_paths (Resources.runtime root market) in
+      `Assoc(base@["participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
+        "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])
     with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
   `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;
     "service",`Assoc["running",`Bool(Maintenance.running root)];"runs",`List runs]
