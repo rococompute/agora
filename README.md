@@ -434,7 +434,7 @@ Set role sizes in the environment that starts Agora maintenance/workers,
 and in the operator's environment for standalone preview/build launches.
 Restart maintenance to pick up environment changes. New guests pick up new
 sizes. The defaults are 4096 MiB for coding agents, shell/CI builders, and
-browsers, and 256 MiB for app boots and previews. The settings are
+browsers, and 32 MiB for Soma app boots and previews. The settings are
 `KYKEON_AGENT_MEMORY_MIB`, `KYKEON_BUILD_MEMORY_MIB` (shell guests, defaulting
 to the agent size), `BROWSER_MEMORY_MIB`, and `SOMA_APP_MEMORY_MIB`.
 If four agents each reserve 4096 MiB, a 16 GiB pool has no room for QA or
