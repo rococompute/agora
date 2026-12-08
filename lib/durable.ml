@@ -28,11 +28,11 @@ let tmux_path () =
 let tmux args = Process.run ~timeout:20. ~cwd:"/" (tmux_path()) ("-L"::socket::args)
 
 (* The agent's CLI in interactive mode, told to read its instructions. *)
-let interactive provider prompt = match provider with
-  | "claude" -> ["--dangerously-skip-permissions";prompt]
-  | "codex" -> ["--dangerously-bypass-approvals-and-sandbox";prompt]
-  | "grok" -> [prompt]
-  | "muse" -> ["--yolo";prompt]
+let interactive provider = match provider with
+  | "claude" -> ["--dangerously-skip-permissions"]
+  | "codex" -> ["--dangerously-bypass-approvals-and-sandbox"]
+  | "grok" -> []
+  | "muse" -> ["--yolo"]
   | p -> fail "%s has no durable session yet (durable agents: claude, codex, grok, muse)" p
 
 let replace_all s sub by =
@@ -98,18 +98,19 @@ let run root market participant =
       (Yojson.Safe.Util.to_list(field "participants" c)) with Some j->j | None->fail "unknown participant" in
   let provider=string(field "provider" member) in
   let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: pantheon-inbox wait 90" in
-  let args=interactive provider prompt in
+  let monopoly = List.length (Yojson.Safe.Util.to_list (field "participants" c)) = 1 in
+  let args = interactive provider @ (if monopoly then [] else [prompt]) in
   let dir=Resources.runtime root market/"participants"/participant in
   let desk=dir/"desk" and run=dir/"durable" in
   (* a restart keeps the screen of the session before it, for why it died *)
   if Sys.file_exists (run/"console.log") then Unix.rename (run/"console.log") (dir/"durable-previous.log");
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
-  let template=read(Filename.dirname(Resources.controller())/"prompts/diplomat.md") in
+  let template=read(Filename.dirname(Resources.controller())/(if monopoly then "prompts/monopoly.md" else "prompts/diplomat.md")) in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
   let token=Pantheon.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ ["--run-dir";run;"--workspace-dir";desk;
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if monopoly then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
     "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
   (* the session gets this worker's environment for what agent.sh reads, from
      a file: tmux keeps the arguments of the client that started its server,

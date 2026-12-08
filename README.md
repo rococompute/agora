@@ -331,6 +331,12 @@ Both voting markets and standing (`--durable`) markets use these sessions.
   worker gives the agent a minute to see it, then ends the session. `market
   stop` ends every session.
 
+In a one-participant market the durable VM starts a fresh session of the same
+provider for each request. The leader drafts a task, the implementer submits
+a bid, and the leader reviews its diff. Pantheon checks the proposed merge
+through CI. The leader then decides whether the goal needs more tasks. Each
+session appears in the participant's existing terminal.
+
 The agent's context lives in its session: a restarted VM starts over, with
 the request it had taken still listed by `pantheon-inbox list`. Answer
 requests (drafting, picking, attesting) carry no checkout, so a diplomat
