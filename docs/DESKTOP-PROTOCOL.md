@@ -48,6 +48,20 @@ Its window-local group/workspace bindings are independent of market state.
 Each market occupies one workspace: the native Markdown panel on the left
 half, and a two-row agent grid on the right, matching cmux's `layout_plan`.
 An agent area contains agent output first/selected, then its node output.
+When a participant opens its assigned QA browser, its catalog entry gains a
+32-character lowercase hexadecimal ID in `browsers`. C12 adds a browser panel
+beside that participant's terminal in the market workspace. Select
+**PARTICIPANT / Browser ID** to watch the foreground Chromium page. The
+participant keeps control of navigation and input.
+
+Kykeon publishes a host-owned `ID.html` alongside `ID.log` under
+`runtime/MARKET/participants/PARTICIPANT/browsers/`. The HTML displays a
+session-specific loopback MJPEG feed. The guest captures a JPEG, waits
+350 ms, then samples again. Capture and transport time also count toward
+the frame interval. The relay keeps the latest frame in memory and ends
+with the browser session. C12 opens the telemetry terminal for older
+sessions that have only a log. Each new browser session gets its own ID.
+
 Native observer descriptors reconnect restored panels; no saved shell command
 is used to launch a coding agent or recreate a market.
 
