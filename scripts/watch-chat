@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Read a disposable participant's provider events. Only C12 wraps the text."""
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+# Agent messages and command output are data, including any embedded OSC/CSI.
+ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+LIMIT = 12000
+
+
+def clean(value):
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False)
+    return ESCAPES.sub("", value.replace("\r\n", "\n")).strip()
+
+
+def tool_input(data):
+    if isinstance(data, dict):
+        for key in ("command", "file_path", "pattern", "query", "path"):
+            if key in data:
+                return data[key]
+    return data
+
+
+def tool_result(content):
+    if isinstance(content, list):
+        return "\n".join(x["text"] for x in content if isinstance(x, dict) and isinstance(x.get("text"), str))
+    return content
+
+
+class Chat:
+    def __init__(self, provider, emit):
+        self.name = {"codex": "Codex", "claude": "Claude"}[provider]
+        self.emit = emit
+        self.started = set()
+        self.last_text = ""
+        self.structured = False
+        self.screen = None
+
+    def say(self, label, value):
+        text = clean(value)
+        if text:
+            if len(text) > LIMIT:
+                text = text[:LIMIT // 2] + "\n… [output shortened] …\n" + text[-LIMIT // 2:]
+            self.emit(label, text)
+
+    def event(self, event):
+        kind = event.get("type")
+        if kind in ("thread.started", "turn.started") or kind == "system" and event.get("subtype") == "init":
+            self.structured = True
+        elif kind in ("item.started", "item.completed"):
+            self.structured = True
+            item = event.get("item") or {}
+            name, key = item.get("type"), item.get("id")
+            if name == "command_execution":
+                if key not in self.started:
+                    self.say("Command", item.get("command", ""))
+                if kind == "item.started":
+                    self.started.add(key)
+                else:
+                    self.started.discard(key)
+                    code = item.get("exit_code")
+                    self.say("Output" if code in (0, None) else f"Exit {code}",
+                             item.get("aggregated_output") or ("" if code in (0, None) else "Command failed"))
+            elif kind == "item.completed":
+                if name in ("agent_message", "reasoning"):
+                    self.say(self.name, item.get("text", ""))
+                elif name == "file_change":
+                    for change in item.get("changes", []):
+                        self.say("File", change)
+                elif name == "error":
+                    self.say("Error", item.get("message", ""))
+                else:
+                    self.say(name or "Tool", {k: v for k, v in item.items() if k not in ("id", "type")})
+        elif kind in ("assistant", "user"):
+            self.structured = True
+            for block in (event.get("message") or {}).get("content", []):
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and kind == "assistant":
+                    self.last_text = block.get("text", "")
+                    self.say(self.name, self.last_text)
+                elif block.get("type") == "tool_use":
+                    self.say(block.get("name") or "Tool", tool_input(block.get("input", {})))
+                elif block.get("type") == "tool_result":
+                    self.say("Tool error" if block.get("is_error") else "Result",
+                             tool_result(block.get("content", "")))
+        elif kind == "result":
+            value = event.get("result", "")
+            if event.get("is_error") or value != self.last_text:
+                self.say("Error" if event.get("is_error") else self.name, value or event.get("errors", ""))
+        elif kind in ("error", "turn.failed"):
+            error = event.get("error") or event.get("message", "")
+            self.say("Error", error.get("message", error) if isinstance(error, dict) else error)
+
+    def previous_screen(self):
+        # Historical native turns only retained a rendered screen. Recover
+        # visible chat paragraphs without replaying its cursor or input bar.
+        paragraph = []
+        messages = []
+        for line in self.screen:
+            if line.startswith(("• ", "● ")):
+                if paragraph:
+                    messages.append(" ".join(paragraph))
+                paragraph = [line[2:]]
+            elif line.startswith(("›", "❯", "─")) or not line:
+                if paragraph:
+                    messages.append(" ".join(paragraph))
+                paragraph = []
+            elif paragraph:
+                paragraph.append(line)
+        if paragraph:
+            messages.append(" ".join(paragraph))
+        self.say("Previous turn", "\n\n".join(messages) or "Native terminal turn ended.")
+
+    def line(self, line):
+        line = line.strip()
+        if line == "----- screen (final) -----":
+            self.screen = []
+        elif self.screen is not None:
+            if line == "----- end of screen -----":
+                if not self.structured:
+                    self.previous_screen()
+                self.screen = None
+            elif not self.structured and len(self.screen) < 256:
+                self.screen.append(clean(line))
+        elif line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            if isinstance(event, dict):
+                self.event(event)
+        elif "[application] agent exited with status " in line:
+            self.say("Turn ended", line.partition("[application] ")[2])
+        elif "[application] timeout after " in line:
+            self.say("Timeout", line.partition("[application] ")[2])
+
+
+def watch(directory, provider):
+    color = sys.stdout.isatty()
+
+    def emit(label, body):
+        heading = clean(label)
+        if color:
+            heading = "\033[1;36m" + heading + "\033[0m"
+        print(f"{heading}\n{body}\n", flush=True)
+
+    emit(directory.name, "Waiting for agent activity…")
+    current = stream = None
+    pending = b""
+    try:
+        while directory.is_dir():
+            logs = (directory / "turns").glob("*/console.log")
+            latest = max(logs, key=lambda p: p.stat().st_mtime_ns, default=None)
+            if latest != current and latest is not None:
+                if stream:
+                    stream.close()
+                stream = latest.open("rb")
+                current, pending = latest, b""
+                chat = Chat(provider, emit)
+                emit(directory.name, f"Turn {latest.parent.name}")
+            if stream:
+                chunk = stream.read(65536)
+                if chunk:
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    for line in lines:
+                        chat.line(line.decode("utf-8", errors="replace"))
+                    if len(pending) > 16 * 1024 * 1024:
+                        pending = b""
+                    continue
+            time.sleep(.25)
+    finally:
+        if stream:
+            stream.close()
+
+
+if __name__ == "__main__":
+    try:
+        watch(Path(sys.argv[1]), sys.argv[2])
+    except (KeyboardInterrupt, BrokenPipeError, FileNotFoundError):
+        pass

@@ -166,7 +166,9 @@ let attach root market participant =
     let members = Yojson.Safe.Util.to_list (field "participants" c) in
     match List.find_opt (fun m -> string (field "name" m) = participant) members with
     | Some m when List.mem (string (field "provider" m)) ["codex";"claude"] ->
-      Observation.watch_terminal root market participant
+      let script = Filename.dirname (Resources.controller ())/"scripts"/"watch-chat" in
+      let dir = Resources.runtime root market/"participants"/participant in
+      Unix.execvp "python3" [|"python3";script;dir;string (field "provider" m)|]
     | _ -> Lwt.return ["logs"]
   end else
   let say s=print_string s;flush stdout in

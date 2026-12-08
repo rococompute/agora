@@ -133,8 +133,9 @@ catalog without starting anything. It contains no workspace capabilities.
 `participant watch ID NAME` follows coordinator, worker and recent guest
 output across log replacement. Closing these observers leaves the service,
 markets and VMs running.
-`participant watch ID NAME --agent` shows the native read-only terminal for disposable Claude and Codex turns.
-It replays the current screen on attachment and follows the next turn automatically.
+`participant watch ID NAME --agent` shows a read-only chat transcript for disposable Claude and Codex turns.
+Messages, tool calls, and results wrap to the pane width. Opening a tab replays the
+current turn, and the same tab follows subsequent turns.
 For other disposable providers it follows worker and guest output.
 `--node` follows only that participant's Pantheon coordinator log.
 
