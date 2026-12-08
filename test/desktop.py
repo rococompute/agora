@@ -60,6 +60,17 @@ try:
     runs = again["runs"]
     check("catalog includes retained runs and all participant profiles", runs[0]["id"] == "retained" and [p["name"] for p in runs[0]["participants"]] == ["alpha", "beta"])
     runtime = directory / "state/runtime/retained"
+    def placement_hosts():
+        snapshot = json.loads(cli("service", "snapshot", "--json"))
+        return {member["name"]: member.get("remoteHost") for member in snapshot["runs"][0]["participants"]}
+    with (runtime / "participants/alpha/placement.json").open("w") as alpha, \
+            (runtime / "participants/beta/placement.json").open("w") as beta:
+        for lease, host in [(alpha, "runner-one"), (beta, "runner-two")]:
+            fcntl.lockf(lease, fcntl.LOCK_EX)
+            print(json.dumps({"remoteHost":host}), file=lease, flush=True)
+        check("simultaneous runners keep independent identities",
+              placement_hosts() == {"alpha":"runner-one", "beta":"runner-two"})
+    check("a finished remote guest clears its placement", placement_hosts() == {"alpha":None, "beta":None})
     browser_dir = runtime / "participants/alpha/browsers"
     browser_dir.mkdir(exist_ok=True)
     session = "ab" * 16

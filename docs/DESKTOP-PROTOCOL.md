@@ -34,6 +34,8 @@ Builds panel only while the run is building.
 Runners write their host, output and result there on the coordinator so a
 desktop can follow builds after the VM exits or the desktop reconnects.
 
+A participant’s optional `remoteHost` names its enrolled runner while its coordinator-local placement lease is held. Local, waiting, and ended agents omit a remote host.
+
 Each participant's `browsers` array lists retained browser session IDs.
 The optional `stoppedBrowsers` array lists the subset whose launcher stopped, whose startup failed, or whose viewer closed.
 Kykeon holds a per-session file lock while the viewer is alive, so Agora can

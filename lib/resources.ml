@@ -1,5 +1,10 @@
 open Util
 let runtime root market = id market;root/"runtime"/market
+let placement root market participant =
+  let path=runtime root market/"participants"/participant/"placement.json" in
+  if lease_held path <> Some true then None else
+  try match json(read path) with `Assoc _ as record->Some record | _->None
+  with Sys_error _ | Error _ -> None
 let config root market = json(read(runtime root market/"launch.json"))
 let host () = match Sys.getenv_opt "AGORA_HOST" with Some p->canonical p|None->fail "AGORA_HOST is unset; use ./agora"
 let controller () = match Sys.getenv_opt "AGORA_CONTROLLER" with Some p->canonical p|None->fail "AGORA_CONTROLLER is unset; use ./agora"

@@ -43,3 +43,11 @@ let within ~root path =
 let safe_cwd root rel =
   let p = canonical (root/rel) in
   if not (within ~root p) then fail "working directory leaves the workspace"; p
+
+let lease_held path =
+  try
+    let fd = Unix.openfile path [Unix.O_RDONLY] 0 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      try Unix.lockf fd Unix.F_TEST 0; Some false with
+      | Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) -> Some true)
+  with Unix.Unix_error _ -> None

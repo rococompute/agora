@@ -445,3 +445,45 @@ The ceiling measures configured guest RAM after HVT alignment. Leave host
 headroom for macOS, tender overhead, Agora/Pantheon processes and any
 Simulator or Apple VM jobs. Those allocations and host CPU usage are outside
 this budget.
+
+### Pooled Solo5 compute
+
+An Agora registry can use additional trusted, Tailscale SSH-accessible runners.
+Configure a bounded Solo5 tender on each host (including the coordinator).
+Install an identical copy of `scripts/compute-hvt` on each runner, executable
+by the compute account, with Python 3.8+ and write access to the tender's
+directory for private temporary guest files. Set a host budget using that
+tender's `--memory-budget=MiB` option. Check it with `--memory-budget`.
+Place `compute.json` in the coordinator's Agora state directory, for example:
+
+```json
+{
+  "local": "/opt/agora/bin/solo5-hvt",
+  "runners": [
+    {
+      "ssh": "compute@runner.example",
+      "receiver": "/opt/agora/bin/compute-hvt",
+      "tender": "/opt/agora/bin/solo5-hvt"
+    }
+  ]
+}
+```
+
+New Agora workers and CI use the pool automatically. For a standalone
+Soma build or preview, export `AGORA_HOME` and point `AGORA_COMPUTE_HVT`
+at the coordinator's `scripts/compute-hvt`. Custom launchers must pass
+these variables through to Kykeon. Hosts are explicitly enrolled because a
+runner receives the guest image, its private root archive, and its scoped
+runtime credentials.
+
+The selector tries local capacity first and then the registered runners.
+A guest must fit on one host and match its architecture and ELF page
+alignment. Unsupported host devices and writable disks stay local. Each
+tender enforces its own limit at launch. On remote placement, the selector
+stages a private image and read-only input disks over SSH. It carries the
+console and the coordinator's existing filtered network attachment over
+the same connection. Pantheon, C12 observers, browser frame decoding, and
+the macOS vmnet network policy stay on the coordinator. A runner disconnect
+ends the guest; already running guests are never migrated. If no eligible
+host has capacity, placement waits. Active VMs consume their reservations
+even when they are idle.

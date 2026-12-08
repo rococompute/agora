@@ -43,7 +43,8 @@ let turn root market participant args =
       if n=0 then fail "short console log write" else append(offset+n) in append 0 in
   Lwt.finalize(fun ()->
     Lwt.catch (fun ()->
-    Process.run ~group:true ~capture_tail:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
+    let env=Process.environment["AGORA_PLACEMENT_FILE",dir/"placement.json"] in
+    Process.run ~env ~group:true ~capture_tail:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
       ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
     let text=r.stdout^"\n"^r.stderr in
     let contains needle=let n=String.length needle in

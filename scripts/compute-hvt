@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Place an Agora HVT guest on a registered host. The coordinator owns vmnet."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import select
+import selectors
+import shlex
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+# Frames: manifest, admission, compressed file chunks/end, Ethernet, console,
+# keyboard/EOF, and the exit status. Guest bytes never become shell commands.
+HEADER = struct.Struct('!cI')
+CHUNK = 256 * 1024
+
+
+def exact(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise EOFError('runner disconnected')
+    return data
+
+
+def receive(stream):
+    kind, size = HEADER.unpack(exact(stream, HEADER.size))
+    if size > CHUNK * 2:
+        raise ValueError('invalid frame size')
+    return kind, exact(stream, size)
+
+
+def send(stream, kind, data=b''):
+    stream.write(HEADER.pack(kind, len(data)) + data)
+    stream.flush()
+
+
+def capacity(tender):
+    result = subprocess.check_output([tender, '--memory-budget'], text=True, timeout=5)
+    fields = dict(word.split('=') for word in result.strip().split())
+    limit = fields['limit_mib']
+    return float('inf') if limit == 'unlimited' else int(limit) - int(fields['reserved_mib'])
+
+
+def files_and_network(args):
+    split = args.index('--')
+    files = [Path(args[split+1])]
+    options = args[:split].copy()
+    net = None
+    memory = None
+    for i, opt in enumerate(options):
+        if m := re.fullmatch(r'--net:([a-zA-Z0-9]+)=@(\d+)', opt):
+            if net is not None:
+                raise ValueError('multiple network devices')
+            net = int(m[2])
+            options[i] = '--net:' + m[1] + '=@NET'
+        elif m := re.fullmatch(r'--block:([a-zA-Z0-9]+)=(.+)', opt):
+            if os.environ.get('SOLO5_HVT_READONLY_BLOCK') != m[1]:
+                raise ValueError('writable disk belongs to local host')
+            options[i] = '--block:' + m[1] + '=disk' + str(len(files))
+            files.append(Path(m[2]))
+        elif m := re.fullmatch(r'--mem=(\d+)', opt):
+            memory = int(m[1])
+        elif not re.fullmatch(r'--(?:net-mac|net-mtu|block-sector-size):[a-zA-Z0-9]+=[0-9a-fA-F:]+', opt):
+            raise ValueError('host-specific tender option')
+    if not memory:
+        raise ValueError('missing memory size')
+    return memory, files, net, options + ['--', 'disk0'] + args[split+2:]
+
+
+def upload(stream, path):
+    zipper = zlib.compressobj(1)
+    with path.open('rb') as source:
+        while chunk := source.read(CHUNK):
+            if data := zipper.compress(chunk):
+                send(stream, b'F', data)
+    send(stream, b'F', zipper.flush())
+    send(stream, b'E')
+
+
+def download(stream, path, size):
+    decoder = zlib.decompressobj()
+    with path.open('xb') as dest:
+        while True:
+            kind, data = receive(stream)
+            if kind == b'E' and decoder.eof and size == 0:
+                return
+            if kind != b'F':
+                raise ValueError('incomplete image')
+            while data:
+                raw = decoder.decompress(data, min(CHUNK, size + 1))
+                dest.write(raw)
+                size -= len(raw)
+                if size < 0 or decoder.unused_data:
+                    raise ValueError('image exceeds declared size')
+                data = decoder.unconsumed_tail
+
+
+def upstream(channel, net):
+    # Only this thread writes to SSH after staging.
+    inputs = [0] + ([net] if net is not None else [])
+    try:
+        while inputs:
+            for fd in select.select(inputs, [], [])[0]:
+                data = os.read(fd, 65536)
+                if fd == net:
+                    if data:
+                        send(channel, b'N', data)
+                elif data:
+                    send(channel, b'I', data)
+                else:
+                    inputs.remove(fd)
+                    send(channel, b'Z')
+    except (OSError, ValueError):
+        pass
+
+
+def serve(tender):
+    inp, out = sys.stdin.buffer, sys.stdout.buffer
+    kind, data = receive(inp)
+    if kind != b'M':
+        raise ValueError('missing manifest')
+    manifest = json.loads(data)
+    if (manifest.get('version') != 1 or
+            manifest['machine'] != os.uname().machine.replace('arm64', 'aarch64') or
+            (sys.platform.startswith('linux') and manifest['alignment'] % os.sysconf('SC_PAGE_SIZE'))):
+        send(out, b'B')
+        return
+    sizes = manifest['sizes']
+    os.umask(0o077)
+    # Serialize staging through tender admission across SSH clients.
+    with tempfile.TemporaryDirectory(dir=Path(tender).parent, prefix='guest-') as where, \
+            open(Path(tender).parent/'placement.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            send(out, b'B')
+            return
+        if (capacity(tender) < manifest['memory'] or
+                sum(sizes) > shutil.disk_usage(where).free):
+            send(out, b'B')
+            return
+        send(out, b'A')
+        kind, data = receive(inp)
+        if kind != b'C':
+            raise ValueError('missing launch arguments')
+        args = json.loads(data)
+        for i, size in enumerate(sizes):
+            download(inp, Path(where)/('disk' + str(i)), size)
+        wire, guest = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with wire, guest:
+            split = args.index('--')
+            args = [v.replace('=@NET', '=@'+str(guest.fileno())) for v in args[:split]] + args[split:]
+            child = subprocess.Popen([tender, *args], cwd=where, pass_fds=(guest.fileno(),),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+            guest.close()
+            def stop():
+                if child.poll() is None:
+                    child.kill()
+            def deliver():
+                try:
+                    while True:
+                        k, d = receive(inp)
+                        if k == b'N':
+                            try:
+                                wire.send(d, socket.MSG_DONTWAIT)
+                            except BlockingIOError:
+                                pass
+                        elif k == b'I':
+                            try:
+                                child.stdin.write(d)
+                                child.stdin.flush()
+                            except BrokenPipeError:
+                                pass
+                        elif k == b'Z':
+                            child.stdin.close()
+                        else:
+                            raise ValueError('unexpected input')
+                except (EOFError, OSError, ValueError):
+                    stop()
+            threading.Thread(target=deliver, daemon=True).start()
+            try:
+                with selectors.DefaultSelector() as poll:
+                    poll.register(wire, selectors.EVENT_READ, b'N')
+                    poll.register(child.stdout, selectors.EVENT_READ, b'O')
+                    send(out, b'R')
+                    launched = time.monotonic()
+                    while child.poll() is None:
+                        # A silent guest also releases the staging slot. Solo5
+                        # independently enforces its host's actual memory cap.
+                        if not lock.closed and time.monotonic() - launched > 3:
+                            lock.close()
+                        for key, _ in poll.select(.2):
+                            chunk = os.read(key.fd, 65536)
+                            if chunk:
+                                # By first console output, the tender has reserved RAM.
+                                if key.data == b'O' and not lock.closed: lock.close()
+                                send(out, key.data, chunk)
+                    while tail := child.stdout.read(65536):
+                        send(out, b'O', tail)
+                send(out, b'X', str(child.returncode).encode())
+            finally:
+                stop()
+                child.wait()
+                child.stdout.close()
+
+
+def placement(host, memory):
+    message = f"Agora: {memory} MiB guest assigned to {host}"
+    print(message, file=sys.stderr, flush=True)
+    if path := os.environ.get("AGORA_PLACEMENT_LOG"):
+        with open(path, "a") as receipt:
+            print(message, file=receipt)
+
+
+def placement_lease(value):
+    # A coordinator-local lease is valid only while this SSH guest is live.
+    destination = os.environ.get('AGORA_PLACEMENT_FILE')
+    if not destination:
+        return None
+    path = Path(destination)
+    handle = tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False)
+    try:
+        fcntl.lockf(handle, fcntl.LOCK_EX)
+        json.dump(value, handle)
+        handle.flush()
+        os.replace(handle.name, path)
+        return handle
+    except BaseException:
+        handle.close()
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+
+
+def place(args):
+    home = Path(os.environ.get('AGORA_HOME', Path(__file__).resolve().parents[1]/'.agora'))
+    config = json.loads((home/'compute.json').read_text())
+    local = config['local']
+    if '--' not in args:
+        os.execv(local, [local, *args])
+    requirement = next((int(a[6:]) for a in args[:args.index('--')] if a.startswith('--mem=')), 512)
+    try:
+        memory, files, net, forwarded = files_and_network(args)
+    except ValueError:
+        os.execv(local, [local, *args])
+    sizes = [p.stat().st_size for p in files]
+    with files[0].open('rb') as image:
+        header = image.read(64)
+        if len(header) != 64 or header[:6] != b'\x7fELF\x02\x01':
+            os.execv(local, [local, *args])
+        image.seek(int.from_bytes(header[32:40], 'little'))
+        count = int.from_bytes(header[56:58], 'little')
+        if int.from_bytes(header[54:56], 'little') != 56 or not 0 < count < 1024:
+            os.execv(local, [local, *args])
+        segments = [struct.unpack('<IIQQQQQQ', exact(image, 56)) for _ in range(count)]
+        alignment = min((segment[-1] for segment in segments if segment[0] == 1), default=0)
+    machines = {183: 'aarch64', 62: 'x86_64'}
+    machine = machines.get(int.from_bytes(header[18:20], 'little'))
+    if not alignment or not machine:
+        os.execv(local, [local, *args])
+    announced = False
+    queued = None
+    while True:
+        if capacity(local) >= requirement:
+            placement(socket.gethostname(), memory)
+            os.execv(local, [local, *args])
+        if not announced:
+            queued = placement_lease({'state': 'waiting'})
+        for host in config['runners']:
+            command = shlex.join([host['receiver'], '--receive', host['tender']])
+            with subprocess.Popen(['tailscale','ssh',host['ssh'],command], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as ssh:
+                kind = None
+                lease = None
+                try:
+                    send(ssh.stdin, b'M', json.dumps(dict(version=1, memory=memory, sizes=sizes, machine=machine, alignment=alignment)).encode())
+                    if not select.select([ssh.stdout], [], [], 8)[0]:
+                        continue
+                    kind, _ = receive(ssh.stdout)
+                    if kind == b'B':
+                        ssh.wait(timeout=10)
+                        continue
+                    if kind != b'A':
+                        raise ValueError('invalid placement acknowledgement')
+                    placement(host['ssh'], memory)
+                    send(ssh.stdin, b'C', json.dumps(forwarded).encode())
+                    for path in files:
+                        upload(ssh.stdin, path)
+                    threading.Thread(target=upstream, args=(ssh.stdin,net), daemon=True).start()
+                    while True:
+                        k, data = receive(ssh.stdout)
+                        if k == b'X':
+                            code = int(data)
+                            ssh.wait(timeout=10)
+                            return code if code >= 0 else 128-code
+                        if k == b'R':
+                            lease = placement_lease({'remoteHost': host['ssh'].rsplit('@', 1)[-1]})
+                            if queued:
+                                queued.close()
+                        elif k == b'O':
+                            sys.stdout.buffer.write(data)
+                            sys.stdout.buffer.flush()
+                        elif k == b'N' and net is not None:
+                            try:
+                                os.write(net, data)
+                            except BlockingIOError:
+                                pass
+                        else:
+                            raise ValueError('unexpected runner frame')
+                except (EOFError, BrokenPipeError):
+                    if kind == b'A':
+                        raise
+                finally:
+                    if lease is not None:
+                        lease.close()
+                    ssh.terminate()
+        if not announced:
+            print(f'Agora: waiting for a host with {memory} MiB free', file=sys.stderr, flush=True)
+            announced = True
+        time.sleep(3)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--receive']:
+        # Binary protocol on stdout; diagnostics on stderr.
+        def terminate(signum, _frame):
+            raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, terminate)
+        signal.signal(signal.SIGHUP, terminate)
+        try:
+            serve(sys.argv[2])
+        finally:
+            sys.stdout.flush()
+        os._exit(0)
+    sys.exit(place(sys.argv[1:]))

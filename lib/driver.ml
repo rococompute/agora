@@ -6,6 +6,16 @@ let root () =
   let p=Option.value ~default:(Sys.getcwd()/".agora") (Sys.getenv_opt "AGORA_HOME") in
   mkdir p;canonical p
 let source () = canonical(Option.value ~default:(Sys.getcwd()) (Sys.getenv_opt "AGORA_SOURCE"))
+(* Opt in once per registry. Child agents, browsers and CI inherit the
+   same selector even when launched by the background service. *)
+let () = match Sys.getenv_opt "AGORA_SOURCE" with
+  | Some src ->
+    let registry=Option.value ~default:(Sys.getcwd()/".agora") (Sys.getenv_opt "AGORA_HOME") in
+    if Sys.file_exists(registry/"compute.json") then begin
+      Unix.putenv "AGORA_HOME" (canonical registry);
+      Unix.putenv "AGORA_COMPUTE_HVT" (canonical(src/"scripts/compute-hvt"))
+    end
+  | None -> ()
 let lock root f =
   mkdir root;
   let fd=Unix.openfile (root/"controller.lock") [Unix.O_CREAT;Unix.O_RDWR] 0o600 in

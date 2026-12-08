@@ -117,10 +117,10 @@ let run root market participant =
      the server match a `pkill -f` aimed at C12's bundle (c12-install.sh) *)
   let env=run/"session.env" in
   write env (String.concat "" (List.filter_map (fun k->Option.map (fun v->"export "^k^"="^Filename.quote v^"\n") (Sys.getenv_opt k))
-      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"AGORA_HOME";"AGORA_COMPUTE_HVT";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
        "KYKEON_HVT";"KYKEON_AGENT_MEMORY_MIB";"KYKEON_BUILD_MEMORY_MIB";"BROWSER_MEMORY_MIB";
        "KYKEON_VMNET";"BROWSER_IMAGE";"BROWSER_ROOTFS";"KYKEON_BROWSER_REPO";"KYKEON_BROWSER_SUBNET";"SOLO5_VMNET_POOL_SIZE";"SOLO5_VMNET_POOL_DIR"]));
-  let command=". "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
+  let command="export AGORA_PLACEMENT_FILE="^Filename.quote(dir/"placement.json")^" && . "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
   kill market participant >>= fun () ->
   tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]
         @ [command;";";"set-option";"-t";target market participant;"status";"off";
@@ -131,7 +131,7 @@ let run root market participant =
      tmux server is outside it, so end the session here *)
   let stop _ = ignore(Unix.system(Filename.quote(tmux_path())^" -L "^socket^" kill-session -t "^Filename.quote("="^session market participant)^" 2>/dev/null"));exit 143 in
   let handlers=[Lwt_unix.on_signal Sys.sigterm stop;Lwt_unix.on_signal Sys.sigint stop] in
-  let started=now() in
+  let started=ref(now()) in
   let inbox=Pantheon.net root market/".standalone"/participant/"inbox" in
   let rec watch last finished_at =
     Lwt_unix.sleep 3. >>= fun () ->
@@ -149,12 +149,15 @@ let run root market participant =
       | Some _ -> watch last finished_at
       | None when now() -. last < 15. -> watch last None
       | None -> finished root market participant >>= fun f ->
-        if f then watch (now()) (Some(now())) else
-        match unattended ~now:(now()) ~started inbox with
+        if f then watch (now()) (Some(now())) else begin
+        (match Resources.placement root market participant with
+         | Some j when Yojson.Safe.Util.member "state" j = `String "waiting" -> started:=now()
+         | _ -> ());
+        match unattended ~now:(now()) ~started:!started inbox with
         | Some waited ->
           finish run provider market participant >>= fun () ->
           fail "%s took none of its inbox requests (the oldest waited %.0fs): it is stuck; maintenance restarts its session" participant waited
-        | None -> watch (now()) None in
+        | None -> watch (now()) None end in
   Lwt.finalize (fun ()->watch (now()) None) (fun ()->List.iter Lwt_unix.disable_signal_handler handlers;Lwt.return_unit)
 
 (* A viewer: the participant's terminal, read-only, for as long as the

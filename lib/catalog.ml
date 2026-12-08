@@ -2,14 +2,6 @@
 open Util
 open Lwt.Infix
 (* Kykeon writes a few lifecycle lines per session, separate from its frame stream. *)
-let lease_held path =
-  try
-    let fd = Unix.openfile path [Unix.O_RDONLY] 0 in
-    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
-      try Unix.lockf fd Unix.F_TEST 0; Some false with
-      | Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) -> Some true)
-  with Unix.Unix_error _ -> None
-
 let browser_stopped base =
   let is_stop line =
     let event = match String.index_opt line ' ' with
@@ -50,7 +42,9 @@ let snapshot root disposition =
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
         let all,stopped=browsers root market name in
-        `Assoc["name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
+        let remote=match Resources.placement root market name with
+          | Some j -> Yojson.Safe.Util.member "remoteHost" j | None -> `Null in
+        `Assoc["remoteHost",remote;"name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
       let builds=Observation.build_paths (Resources.runtime root market) in
       `Assoc(base@["participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])

@@ -21,17 +21,17 @@ let () =
       | [dir] ->
         Util.mkdir dir;
         let path=Filename.temp_file ~temp_dir:dir "market-ci." "" in
-        let ch=open_out_bin path in
+        let ch=open_out_gen [Open_wronly;Open_append;Open_binary] 0o600 path in
         Unix.lockf (Unix.descr_of_out_channel ch) Unix.F_TLOCK 0;
-        Printf.fprintf ch "Build started on %s at %s UTC\n%!" (Unix.gethostname())
+        Printf.fprintf ch "Build requested by %s at %s UTC\n%!" (Unix.gethostname())
           (let t=Unix.gmtime(Unix.time()) in Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d"
             (t.tm_year+1900) (t.tm_mon+1) t.tm_mday t.tm_hour t.tm_min t.tm_sec);
-        Some ch
+        Some(path,ch)
       | _ -> None in
-    let record text=Option.iter(fun ch->output_string ch text;flush ch) receipt in
+    let record text=Option.iter(fun (_,ch)->output_string ch text;flush ch) receipt in
     let finished=ref false in
     at_exit(fun ()->if not !finished then record "Build interrupted before a result\n";
-      Option.iter close_out_noerr receipt);
+      Option.iter (fun (_,ch)->close_out_noerr ch) receipt);
     (* CI runs a bid's own code, so it runs in a Kykeon guest like every agent
        turn: the checkout is copied into the workspace, nothing comes back,
        and the guest's exit status is the verdict. Nothing runs on the host. *)
@@ -39,8 +39,10 @@ let () =
     let code=Fun.protect ~finally:(fun ()->Util.rm_tree temp) (fun ()->
       let work=Util.(temp/"work") and run=Util.(temp/"run") in Unix.mkdir work 0o700;Unix.mkdir run 0o700;
       Snapshot.materialize work (Snapshot.read_directory ~exclude:[".git"] checkout);
-      let env=Process.environment["KYKEON_JJ","0"] in
-      let r=Lwt_main.run(Process.run ~timeout:240. ~env ~cwd:run "sh"
+      let placement=match receipt with Some(path,_)->["AGORA_PLACEMENT_LOG",path]|None->[] in
+      let env=Process.environment(("KYKEON_JJ","0")::placement) in
+      let timeout=if Sys.getenv_opt "AGORA_COMPUTE_HVT" <> None then 3500. else 240. in
+      let r=Lwt_main.run(Process.run ~timeout ~env ~cwd:run "sh"
         [Util.(kykeon/"scripts/agent.sh");"sh";"--run-dir";run;"--workspace-dir";work;
          "--console";"raw";"--stdin-null";"--timeout";"180";"--";"-c";command]) in
       (* the console holds boot logs around the command's output: report the
