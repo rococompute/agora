@@ -162,7 +162,13 @@ let run root market participant =
 let attach root market participant =
   id participant;
   let c=Resources.config root market in
-  if not(enabled c) then Lwt.return ["logs"] else
+  if not(enabled c) then begin
+    let members = Yojson.Safe.Util.to_list (field "participants" c) in
+    match List.find_opt (fun m -> string (field "name" m) = participant) members with
+    | Some m when List.mem (string (field "provider" m)) ["codex";"claude"] ->
+      Observation.watch_terminal root market participant
+    | _ -> Lwt.return ["logs"]
+  end else
   let say s=print_string s;flush stdout in
   let rec loop waiting =
     if not(Sys.file_exists(Resources.runtime root market)) then fail "%s was torn down: there is nothing more to show" market;

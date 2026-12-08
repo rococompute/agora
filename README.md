@@ -133,7 +133,9 @@ catalog without starting anything. It contains no workspace capabilities.
 `participant watch ID NAME` follows coordinator, worker and recent guest
 output across log replacement. Closing these observers leaves the service,
 markets and VMs running.
-`participant watch ID NAME --agent` follows only worker/current guest output;
+`participant watch ID NAME --agent` shows the native read-only terminal for disposable Claude and Codex turns.
+It replays the current screen on attachment and follows the next turn automatically.
+For other disposable providers it follows worker and guest output.
 `--node` follows only that participant's Pantheon coordinator log.
 
 The C12 fork uses these commands at startup to create its Agora workspace
@@ -197,7 +199,7 @@ errors. Authentication, billing/quota exhaustion, cancellation, context limits,
 explicit nonretryable responses and unknown failures do not receive Continue. A guest's
 240-second application timeout is not classified as a provider network error.
 
-Recovery boots a **new headless invocation** of the same coding-agent profile
+Recovery boots a **new invocation** of the same coding-agent profile
 for the same still-open Pantheon request. It restores the checkpointed files
 and supplies the original request plus recent prior output in the private
 `.agora-worker/previous-turn.txt` (capped at 128 KiB). This restores task context;

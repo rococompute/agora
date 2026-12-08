@@ -26,8 +26,8 @@ request_prompt : string := "Read /home/agent/work/.agora-worker/request.md. Comp
 continue_prompt : string := "Continue. The previous invocation stopped on a network/provider error. Read /home/agent/work/.agora-worker/previous-turn.txt for its context, then read /home/agent/work/.agora-worker/request.md. Resume from the checkpointed files, check what has already been done before repeating actions, and complete that same request. Write .agora-worker/reply.json as instructed. Do not send HTTP requests or commit.".
 agent_args (provider prompt : string) : list string :=
   if seq provider "mini-soma-agent" then [prompt] else
-  if seq provider "codex" then ["exec", "--json", "--skip-git-repo-check", prompt] else
-  if seq provider "claude" then ["--print", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", prompt] else
+  if seq provider "codex" then ["--dangerously-bypass-approvals-and-sandbox", prompt] else
+  if seq provider "claude" then ["--dangerously-skip-permissions", prompt] else
   if seq provider "grok" then ["-p", prompt] else
   if seq provider "muse" then ["exec", prompt] else
   if seq provider "pi" then ["--mode", "json", "--no-session", prompt] else

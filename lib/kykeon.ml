@@ -27,10 +27,13 @@ let turn root market participant args =
   let nonce=String.sub(random_token()) 0 12 in
   let run=dir/"turns"/nonce in mkdir run;
   let endpoint=string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c)) in
+  let terminal = match provider,args with
+    | "claude",["--dangerously-skip-permissions";_] | "codex",["--dangerously-bypass-approvals-and-sandbox";_] -> true
+    | _ -> false in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ browser_args root market participant @ [
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
-    "--console";(if provider="sh" then "screen" else "raw");"--stdin-null";"--timeout";"240";"--"]@args in
+    "--console";(if provider="sh" then "screen" else "raw") ] @ (if terminal then ["--turn-tui";"--env";"KYKEON_TURN_REPLY=/home/agent/work/.agora-worker/reply.json"] else ["--stdin-null"]) @ ["--timeout";"240";"--"]@args in
   let receipt=Resources.process_path root market ("guest-"^participant) in
   let log=run/"console.log" in
   let fd=Unix.openfile log [Unix.O_CREAT;Unix.O_WRONLY;Unix.O_APPEND] 0o600 in
@@ -47,7 +50,10 @@ let turn root market participant args =
       let rec loop i=i+n<=String.length text && (String.sub text i n=needle || loop(i+1)) in loop 0 in
     let outcome=if contains "agent exited with status " then "application"
       else if contains "timeout after " then "timeout" else "crash" in
-    [string_of_int r.code;log;outcome] @ Agent_events.fields(Agent_events.decode ~provider ~code:r.code (r.stdout^"\n"^r.stderr)))
+    let failure = if terminal then Agent_events.native_failure ~provider ~code:r.code text else Agent_events.idle in
+    let state,outcome = if failure.state = "error" then failure,"application"
+      else Agent_events.decode ~provider ~code:r.code text,outcome in
+    [string_of_int r.code;log;outcome] @ Agent_events.fields state)
     (function Lwt_unix.Timeout->Lwt.return(["124";log;"timeout"] @ Agent_events.fields Agent_events.idle)|e->Lwt.fail e))
     (fun ()->Unix.close fd;if Sys.file_exists receipt then Sys.remove receipt;
       (* The turn's rootfs (agent binary, config, this turn's broker token) is

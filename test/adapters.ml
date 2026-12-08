@@ -136,6 +136,15 @@ let () =
       ((event "codex" 0 ("{\"type\":\"turn.completed\"}\n----- screen (final) -----\n"^codex)).state="idle");
     check "legacy diagnostic uses its final error, not an earlier tool failure"
       ((event "muse" 1 "Error: HTTP 503 tool failed\nError: invalid syntax\n").status="");
+    let failure provider code = Agent_events.native_failure ~provider ~code in
+    let screen = "----- screen (final) -----\n■ HTTP 503\nservice unavailable\n\n----- end of screen -----" in
+    check "native Codex terminal failure retains its HTTP status"
+      ((failure "codex" 124 screen).status = "503");
+    check "a successful turn cannot turn displayed text into a failure"
+      ((failure "codex" 0 screen).state = "idle");
+    check "Claude StopFailure hook retains the provider's diagnostic"
+      ((failure "claude" 1 ("[INFO] [application] ----- dump /tmp/kykeon-stop-failure.json (44 bytes) -----\n" ^
+        "{\"error\":\"api_error\",\"error_details\":\"HTTP 503\"}\nSolo5: exit")).status = "503");
     let log=root/"runtime/one/participants/codex-1/turns/first/console.log" in
     write log codex;
     Store.workspace_set root "one" "codex-1" ~message:"partial failed turn"

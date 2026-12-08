@@ -97,7 +97,8 @@ try:
             "counter = folder/'attempts'\nn = int(counter.read_text())+1 if counter.exists() else 1\ncounter.write_text(str(n))\n" +
             "end = sys.argv.index('--')\n(folder/f'args-{n}.json').write_text(json.dumps(sys.argv[end+1:]))\n" +
             f"payload = {first!r} if n == 1 else {second!r}\n" +
-            f"os.execv('/bin/sh', ['sh', {original!r}, 'sh', *sys.argv[2:end], '--', '-c', payload])\n")
+            "options = [v for v in sys.argv[2:end] if v != '--turn-tui']\n"
+            f"os.execv('/bin/sh', ['sh', {original!r}, 'sh', *options, '--', '-c', payload])\n")
         (shim / "scripts/agent.sh").write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " + shlex.quote(str(implementation)) + ' "$@"\n')
         config["kykeon"] = str(shim)
         launch.write_text(json.dumps(config))

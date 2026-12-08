@@ -85,4 +85,39 @@ let decode ~provider ~code output =
     if message<>"" then result:=error message
   end;
   !result
+(* A failed native turn leaves a Claude StopFailure hook payload or a
+   Codex terminal error in Kykeon's final rendered screen. *)
+let native_failure ~provider ~code output =
+  if code = 0 then idle else
+  let lines = String.split_on_char '\n' output |> List.map String.trim in
+  let rec after prefix = function
+    | [] -> []
+    | line::rest -> if String.starts_with ~prefix line then rest else after prefix rest in
+  let rec paragraph = function
+    | [] | ""::_ -> []
+    | line::rest when not (String.starts_with ~prefix:"-----" line) -> line::paragraph rest
+    | _ -> [] in
+  if provider = "codex" then
+    let rec diagnostic = function
+      | [] -> idle
+      | line::_ when String.starts_with ~prefix:"----- end of screen" line -> idle
+      | line::rest when String.starts_with ~prefix:"■ " line ->
+        error (String.concat " " (line::paragraph rest))
+      | _::rest -> diagnostic rest in
+    diagnostic (after "----- screen (final)" lines)
+  else if provider = "claude" then
+    let prefix = "----- dump /tmp/kykeon-stop-failure.json (" in
+    let rec payload = function
+      | [] -> idle
+      | line::rest when List.exists (String.starts_with ~prefix) (String.split_on_char ']' line |> List.map String.trim) ->
+        (try
+          let j = Yojson.Safe.from_lexbuf (Yojson.Safe.init_lexer ()) ~stream:true
+            (Lexing.from_string (String.concat "\n" rest)) in
+          error (String.concat " " (List.map (fun k -> text (member k j))
+            ["error";"error_details";"last_assistant_message"]))
+        with Yojson.Json_error _ -> error "Claude StopFailure")
+      | _::rest -> payload rest in
+    payload lines
+  else idle
+
 let fields t = [t.state;t.status;t.retryable;t.message]
