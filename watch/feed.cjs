@@ -78,30 +78,30 @@ if (require.main === module) {
     if (!window) throw new Error("No active C12 window");
     return windowGraph(window, model, d3, radial, edgeAvoidance);
   }
-  let cached, expires = 0, inFlight;
-  function snapshot() {
-    if (Date.now() < expires) return cached;
-    if (!inFlight) inFlight = Promise.all([cli ? readWindow() : null, execFile(agora, ["service", "snapshot", "--json"], {
+  async function snapshot() {
+    const [windowNodes, {stdout}] = await Promise.all([cli ? readWindow() : null, execFile(agora, ["service", "snapshot", "--json"], {
       cwd: path.dirname(agora), timeout: 8000, maxBuffer: 8 * 1024 * 1024
-    })]).then(([windowNodes, {stdout}]) => {
-      const catalog = JSON.parse(stdout);
-      const feed = graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md")));
-      if (windowNodes) feed.nodes = windowNodes;
-      cached = JSON.stringify(feed);
-      expires = Date.now() + 3000;
-      return cached;
-    }).finally(() => { inFlight = undefined; });
-    return inFlight;
+    })]);
+    const catalog = JSON.parse(stdout);
+    const feed = graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md")));
+    if (windowNodes) feed.nodes = windowNodes;
+    return JSON.stringify(feed);
   }
-  http.createServer(async (req, res) => {
-    if (req.method !== "GET" || req.url !== route) { res.writeHead(404).end(); return; }
+  function observe(changed) {
+    // C12 appends focus and workspace events to its rotating local journal.
+    // Re-read the selected window; the event's contents never leave the Mac.
+    if (!cli) return () => {};
+    const dir = process.env.C12_EVENTS_DIR || path.join(require("node:os").homedir(), "Library/Application Support/c11/events");
     try {
-      const body = await snapshot();
-      res.writeHead(200, {"Content-Type":"application/json","Cache-Control":"no-store"}).end(body);
-    } catch (error) {
-      console.error("Graph snapshot unavailable:", error.message);
-      res.writeHead(503, {"Cache-Control":"no-store"}).end("Graph unavailable");
-    }
+      const watcher = fs.watch(dir, (_, name) => { if (!name || name.endsWith(".ndjson")) changed(); });
+      watcher.on("error", () => watcher.close());
+      return () => watcher.close();
+    } catch { return () => {}; }
+  }
+  const updates = require("./graph-updates.cjs").graphUpdates(snapshot, observe);
+  http.createServer((req, res) => {
+    if (req.method !== "GET" || req.url !== route) { res.writeHead(404).end(); return; }
+    updates(req, res);
   }).listen(port, bind, () => console.log("Agora watch feed listening on", bind, port));
 }
 module.exports = { graph };

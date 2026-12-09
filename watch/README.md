@@ -8,7 +8,9 @@ positions as an unlabeled map. VoiceOver can read the graph’s node names.
 The Running agents complication counts participant workers across this Agora
 registry, including workers placed on remote runners. It uses Agora's process
 liveness rule (running supervisor or still-live orphan child). Browsers and
-builds have their own nodes. The foreground app polls every 10 seconds. WidgetKit
+builds have their own nodes. The foreground app holds a conditional HTTP request open for graph changes.
+C12 journal updates wake the feed, and a three-second reconciliation covers
+changes without a journal event. Older snapshot feeds refresh every ten seconds. WidgetKit
 schedules its own refreshes while the app is closed. An unavailable count is
 shown as a dash. Zero means that the feed successfully counted no live workers.
 
