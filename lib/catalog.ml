@@ -37,7 +37,9 @@ let threads root =
     try
       let cfg = json (read (dir/id/"thread.json")) in
       let agent = field "agent" cfg in
-      Some (`Assoc ["id",str id;"kind",str "thread";"state",`List [field "state" cfg];
+      let pending = List.exists (fun item -> field "state" item = str "pending")
+        (Yojson.Safe.Util.to_list (field "landings" cfg)) in
+      Some (`Assoc ["hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
         "participants",`List [`Assoc ["name",agent;"provider",agent]]])
     with Sys_error _ -> None)
 

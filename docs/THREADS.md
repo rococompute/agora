@@ -1,11 +1,10 @@
 # Threads: one durable agent, a plan file, no Pantheon
 
 Status: implemented. Create a thread with `agora thread new`, then run
-`agora thread start ID` with the returned ID. Self-merge defaults to off
+`agora thread start ID` with the returned ID. Self-merge defaults to on
 and operator plan edits default to on. Use `agora thread attach ID` for the
 writable terminal, `agora thread watch ID` for read-only access, and
-`agora thread panel ID` for plan progress and landing review. C12 opens
-the plan and writable terminal together. Ctrl-] detaches a terminal.
+`agora thread panel ID` for plan progress and landing review. C12 opens the live PLAN.md file in its native Markdown viewer alongside the writable terminal. Pending landings have a separate review tab. Ctrl-] detaches a terminal.
 
 Build Agora and Kykeon's guest image before starting a thread. The host
 requires Python 3.10+, tmux, Git, Go and Zig. As with market CI, the
@@ -242,7 +241,7 @@ checkboxes. Differences from a market:
 
 - the agent pane is writable;
 - there is no Pantheon node tab;
-- pending landings appear under the plan when self-merge is off.
+- pending landings are available in a Review landings tab alongside the Markdown plan.
 
 ## Implementation steps
 

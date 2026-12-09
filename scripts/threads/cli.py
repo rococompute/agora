@@ -130,7 +130,7 @@ def cli():
     )
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
-    p.add_argument("--self-merge", choices=["on", "off"], default="off")
+    p.add_argument("--self-merge", choices=["on", "off"], default="on")
     p.add_argument("--operator-edits", choices=["on", "off"], default="on")
     for name in (
         "start",

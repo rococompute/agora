@@ -111,6 +111,8 @@ def main(tmp):
         "sh test.sh",
     )
     try:
+        assert status()["self_merge"] is True
+        cli("set", thread, "--self-merge", "off")
         cli("start", thread)
         run(
             "tmux",
