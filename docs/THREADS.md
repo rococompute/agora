@@ -265,9 +265,6 @@ checkboxes. Differences from a market:
 
 ## Open questions
 
-- **Default for self-merge.** Off is the safer default; on is closer to how
-  an Amp thread behaves.
-- **Operator edits to the plan.** On by default, or opt in?
 - **Several threads on one repository.** Each thread has its own governed
   repository here. Sharing one (several agents, each with its own plan,
   landing on the same `main`) would need the stale-base rule to carry more
