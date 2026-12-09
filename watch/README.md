@@ -81,3 +81,14 @@ The desktop's camera and manual node drags are local to that window.
 Current C12 builds supply their sidebar model, including observer pairing,
 theme and focus. Older builds supply the workspace tree with its groups,
 areas, panel titles and focus. The complication still counts Agora workers.
+
+The mirror uses the C12 sidebar model for both nodes and links, including
+thread plans and landing reviews, magenta builds and remote compute, and
+violet browsers. Without a C12 window, the registry feed shows each thread's
+plan, its agent while running, and reviews while landings are pending.
+
+The watch icon uses Phosphor's regular Share Network glyph in Solarized
+base2 on a solid base03 background. Soma packages the adjacent
+`agora_watch.watch-icon.png` as the primary icon for both build types.
+[Phosphor Icons](https://github.com/phosphor-icons/core) provides the glyph
+under the [MIT license](Phosphor-LICENSE).

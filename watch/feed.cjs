@@ -27,6 +27,19 @@ function graph(catalog, hasPlan = () => false) {
   add("agora", null, "Agora", 0x93a1a1, 8);
   for (const run of catalog.runs) {
     if (run.error) throw new Error("Incomplete Agora catalog");
+    if (run.kind === "thread") {
+      const thread = "thread/" + run.id;
+      add(thread, "agora", run.id, 0x93a1a1, 10);
+      add(thread + "/plan", thread, "PLAN.md", 0x93a1a1, 10, "plan");
+      if (run.hasPendingLandings) add(thread + "/review", thread, "Review landings", 0x268bd2, 10);
+      if (run.state.includes("running")) {
+        for (const p of run.participants) {
+          add(thread + "/agent/" + p.name, thread, p.name, 0xeee8d5, 12, "agent");
+          runningAgents++;
+        }
+      }
+      continue;
+    }
     const market = "market/" + run.id;
     add(market, "agora", run.id, 0x93a1a1, 10);
     if (hasPlan(run.id)) add(market + "/plan", market, "plan.md", 0x93a1a1, 10, "plan");
@@ -79,12 +92,12 @@ if (require.main === module) {
     return windowGraph(window, model, d3, radial, edgeAvoidance);
   }
   async function snapshot() {
-    const [windowNodes, {stdout}] = await Promise.all([cli ? readWindow() : null, execFile(agora, ["service", "snapshot", "--json"], {
+    const [windowModel, {stdout}] = await Promise.all([cli ? readWindow() : null, execFile(agora, ["service", "snapshot", "--json"], {
       cwd: path.dirname(agora), timeout: 8000, maxBuffer: 8 * 1024 * 1024
     })]);
     const catalog = JSON.parse(stdout);
     const feed = graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md")));
-    if (windowNodes) feed.nodes = windowNodes;
+    if (windowModel) Object.assign(feed, windowModel);
     return JSON.stringify(feed);
   }
   function observe(changed) {

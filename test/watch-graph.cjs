@@ -44,7 +44,9 @@ const sidebarGraph = {
     id: "pane", focused: true, surfaces: ["agent", "node", "browser"].map(surface),
   }]}]}],
 };
-const mirrored = render({sidebar_graph: sidebarGraph});
+const {nodes: mirrored, edges} = render({sidebar_graph: sidebarGraph});
+assert.deepEqual(edges.map(e => [e.source, e.target]), [["folder","pane"], ["pane","agent"], ["pane","browser"]]);
+assert.ok(edges.every(e => Number.isInteger(e.rgb) && e.width > 0));
 assert.deepEqual(mirrored.map(n => n.id), ["folder", "pane", "agent", "browser"]);
 assert.equal(mirrored.find(n => n.id === "browser").label, "codex browser");
 assert.equal(mirrored.find(n => n.id === "browser").rgb, 0x6c71c4);
@@ -55,6 +57,32 @@ assert.equal(mirrored.find(n => n.id === "pane").rgb, 0x268bd2);
 assert.equal(mirrored.find(n => n.id === "pane").waiting, false);
 const tabs = sidebarGraph.items[0].members[0].panes[0].surfaces;
 tabs.find(s => s.id === "browser").waiting = true;
-const waiting = render({sidebar_graph: sidebarGraph}).filter(n => n.waiting);
+const waiting = render({sidebar_graph: sidebarGraph}).nodes.filter(n => n.waiting);
 assert.deepEqual(waiting.map(n => n.id), ["browser"]);
 assert.equal(waiting[0].rgb, 0x268bd2);
+
+const thread = { id: "todo", kind: "thread", state: ["running"], participants: [{name:"codex"}], hasPendingLandings: true };
+const threadFeed = graph({...snapshot, runs: [...snapshot.runs, thread]});
+assert.equal(threadFeed.metrics.runningAgents, 3);
+assert.deepEqual(threadFeed.nodes.filter(n => n.id.startsWith("thread/")).map(n => n.id),
+  ["thread/todo", "thread/todo/plan", "thread/todo/review", "thread/todo/agent/codex"]);
+const done = graph({version:1, runs:[{...thread, state:["completed"], hasPendingLandings:false}]});
+assert.equal(done.metrics.runningAgents, 0);
+assert.deepEqual(done.nodes.map(n=>n.id), ["agora","thread/todo","thread/todo/plan"]);
+
+// The thread workspace includes a markdown plan, an optional landing review,
+// and an agent. Build observers and ordinary tabs use the same C12 projection.
+const threadWorkspace = {id:"thread", title:"Todo thread", panes:[
+  {id:"planning", surfaces:[
+    {id:"plan", type:"markdown", title:"PLAN.md", filePath:"/state/runtime/todo/PLAN.md"},
+    {id:"review", type:"terminal", title:"Review landings"},
+  ]},
+  {id:"worker", surfaces:[{...surface("agent"), agoraObserver:{...identity, stream:"agent", thread:true}}]},
+  {id:"build", surfaces:[{id:"build-tab", type:"terminal", title:"Build", agoraObserver:{...identity, stream:"builds"}}]},
+]};
+const threadMirror = render({sidebar_graph:{...sidebarGraph, selectedId:null,
+  items:[{kind:"workspace", ...threadWorkspace}]}});
+assert.deepEqual(threadMirror.nodes.map(n => n.id), ["thread", "planning", "plan", "review", "worker", "build"]);
+assert.equal(threadMirror.nodes.find(n => n.id === "build").rgb, 0xd33682);
+assert.deepEqual(threadMirror.edges.map(e => [e.source,e.target]),
+  [["thread","planning"], ["planning","plan"], ["planning","review"], ["thread","worker"], ["thread","build"]]);

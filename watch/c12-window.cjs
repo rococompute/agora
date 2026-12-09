@@ -41,7 +41,9 @@ function windowGraph(window, model, d3, radial, edgeAvoidance) {
     .force("y", d3.forceY(n => n.targetY).strength(0.35))
     .alphaDecay(0.035);
   sim.tick(300);
-  return nodes.map(n => ({id: n.id, parent: n.parent ?? null, label: n.label, x: n.x, y: n.y, waiting: !!n.waiting,
-    rgb: Number.parseInt(d3.color(n.ring ? theme.accent : n.color).formatHex().slice(1), 16)}));
+  const rgb = color => Number.parseInt(d3.color(color).formatHex().slice(1), 16);
+  return {nodes: nodes.map(n => ({id: n.id, parent: n.parent ?? null, label: n.label, x: n.x, y: n.y, waiting: !!n.waiting,
+    rgb: rgb(n.ring ? theme.accent : n.color)})),
+    edges: links.map(l => ({source: l.source.id, target: l.target.id, rgb: rgb(l.color || theme.edge), width: l.width}))};
 }
 module.exports = {windowGraph};
