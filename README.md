@@ -406,8 +406,10 @@ removes it on shutdown. Finish the QA turns before replacing their preview.
 The participant runs `browser` to start Chromium on demand and obtain its CDP
 WebSocket URI. Connect a CDP client inside the participant VM to that URI and
 open `$BROWSER_PREVIEW_URL` in a page target. Set `KYKEON_VMNET` to an absolute path to
-a Solo5 vmnet launcher with `--tcp-owner`, `--serve-tcp` and `--connect-tcp`; set
+a Solo5 vmnet launcher with `--public-web`, `--tcp-owner`, `--serve-tcp` and `--connect-tcp`; set
 `BROWSER_IMAGE` if the installed browser HVT predates TCP forwarding.
+The browser can also navigate to public IPv4 HTTP and HTTPS sites. Set
+`BROWSER_PUBLIC_WEB=0` in the market launch environment for preview-only QA.
 The preview runner also needs the Solo5 switch's bin directory on PATH.
 
 For a 12-image run, give the market workers, preview runner, accepted app
