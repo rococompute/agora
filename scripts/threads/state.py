@@ -25,6 +25,19 @@ def atomic(path, value):
             tmp.unlink(missing_ok=True)
 
 
+def sync_plan_heading(directory, status):
+    path = directory / "PLAN.md"
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return
+    if not text.startswith(("# Plan\n", "# Done\n")):
+        return
+    updated = plan.lifecycle_heading(text, status)
+    if updated != text:
+        atomic(path, updated)
+
+
 @contextlib.contextmanager
 def locked(directory):
     with (directory / "thread.lock").open("a+") as lock:
@@ -35,10 +48,15 @@ def locked(directory):
         if "decision" in state:
             finish_decision(directory, state)
             atomic(path, json.dumps(state))
+        status = state.get("state")
+        # Also repair retained plans from older releases or an interrupted transition.
+        sync_plan_heading(directory, status)
         yield state
         updated = json.dumps(state, ensure_ascii=False)
         if updated != original:
             atomic(path, updated)
+        if state.get("state") != status:
+            sync_plan_heading(directory, state["state"])
 
 
 def save_plan(directory, state, base, value=None, args=None):
@@ -79,6 +97,7 @@ def save_plan(directory, state, base, value=None, args=None):
                 latest[n] = proposed[n]
         value = plan.render(goal, latest)
     state["next_item"] = max(state["next_item"], max(proposed, default=0) + 1)
+    value = plan.lifecycle_heading(value, state.get("state"))
     atomic(path, value)
     return value
 

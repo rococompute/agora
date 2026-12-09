@@ -13,14 +13,22 @@ def line(value):
     return value.strip()
 
 
+def lifecycle_heading(text, status):
+    heading, separator, body = text.partition("\n")
+    if heading not in ("# Plan", "# Done"):
+        raise ValueError("expected a Plan or Done heading")
+    return ("# Done" if status == "finished" else "# Plan") + separator + body
+
+
 def parse(text):
     lines = text.splitlines()
     if (
         len(lines) < 3
-        or lines[:2] != ["# Plan", ""]
+        or lines[0] not in ("# Plan", "# Done")
+        or lines[1] != ""
         or not lines[2].startswith("Goal: ")
     ):
-        raise ValueError("expected # Plan, a blank line, then Goal: ...")
+        raise ValueError("expected # Plan or # Done, a blank line, then Goal: ...")
     goal = line(lines[2][6:])
     items = {}
     for value in lines[3:]:

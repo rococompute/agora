@@ -227,7 +227,8 @@ agora ls                      # threads listed with markets, marked as threads
   `durable-previous.log`.
 - **Finishing.** When the agent believes the goal is met, it runs
   `thread done "summary"`. The thread stops its VM and keeps the repository,
-  plan and history. With self-merge off, pending landings stay pending until
+  plan and history. The Markdown heading changes to `# Done` on completion and
+  returns to `# Plan` when the thread starts again. With self-merge off, pending landings stay pending until
   the operator handles them. `thread start` on a finished thread starts a new
   session with the same plan, for follow-up work.
 - **No turn budget.** As with standing markets, a thread runs until it says

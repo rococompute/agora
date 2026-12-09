@@ -180,6 +180,7 @@ def main(tmp):
             "thread completion",
             lambda: status().get("summary") == "Complete after restart",
         )
+        assert cli("plan", thread).startswith("# Done\n")
         assert "thread  example  finished" in run(AGORA, "ls")
         old_token = (directory / "token").read_text()
         cli("start", thread)
@@ -197,6 +198,7 @@ def main(tmp):
         )
         wait_log("$ ")
         assert "[x] 1." in cli("plan", thread)
+        assert cli("plan", thread).startswith("# Plan\n")
         cli("stop", thread)
     finally:
         subprocess.run(

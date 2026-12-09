@@ -51,6 +51,20 @@ class ThreadState(unittest.TestCase):
             )
         self.assertEqual(items, plan.parse(self.path.read_text())[1])
 
+    def test_completion_heading_and_retained_plan(self):
+        original = self.update(["add", "preserve this item"])
+        finished = original.replace("# Plan", "# Done", 1)
+        (self.directory / "thread.json").write_text(
+            json.dumps(dict(self.state, state="finished"))
+        )
+        with state.locked(self.directory) as current:
+            self.assertEqual(self.path.read_text(), finished)
+            self.assertEqual(
+                state.save_plan(self.directory, current, finished, original), finished
+            )
+            current["state"] = "running"
+        self.assertEqual(self.path.read_text(), original)
+
     def test_scoped_token_and_routes(self):
         server = inbox.Inbox(self.directory)
         self.addCleanup(server.server_close)
