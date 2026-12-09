@@ -1,6 +1,6 @@
 # Agora on Apple Watch
 
-The app source is `agora_watch.soma`. It uses Soma Mobile's checked graph
+The app source is `Agora.soma`. It uses Soma Mobile's checked graph
 declaration. The host feed reads the same Agora registry as C12 and runs D3-force
 using C12's radial layout and edge avoidance. The watch draws the resulting
 positions as an unlabeled map. VoiceOver can read the graph’s node names.
@@ -25,7 +25,7 @@ node agora/watch/feed.cjs
 In a second terminal:
 
 ```sh
-soma/_build/install/default/bin/soma watch agora/watch/agora_watch.soma \
+soma/_build/install/default/bin/soma watch agora/watch/Agora.soma --bundle-id org.soma.agora-watch \
   --feed-url http://localhost:18767/graph --output /tmp/Agora.app
 xcrun simctl install <watch-simulator-udid> /tmp/Agora.app
 xcrun simctl launch <watch-simulator-udid> org.soma.agora-watch
@@ -58,7 +58,7 @@ without enrolling the watch itself. A paired iPhone's VPN is not a guaranteed
 route for watch requests. For a device project:
 
 ```sh
-soma/_build/install/default/bin/soma watch agora/watch/agora_watch.soma \
+soma/_build/install/default/bin/soma watch agora/watch/Agora.soma --bundle-id org.soma.agora-watch \
   --feed-url "$FEED_URL" --device-project /tmp/AgoraWatch
 ```
 
@@ -89,6 +89,6 @@ plan, its agent while running, and reviews while landings are pending.
 
 The watch icon uses Phosphor's regular Share Network glyph in Solarized
 base2 on a solid base03 background. Soma packages the adjacent
-`agora_watch.watch-icon.png` as the primary icon for both build types.
+`Agora.watch-icon.png` as the primary icon for both build types.
 [Phosphor Icons](https://github.com/phosphor-icons/core) provides the glyph
 under the [MIT license](Phosphor-LICENSE).
