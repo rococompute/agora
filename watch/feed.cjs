@@ -75,6 +75,12 @@ function graph(catalog, hasPlan = () => false) {
 }
 
 if (require.main === module) {
+  // A forced C12 exit skips its normal shutdown. Release the listener so the
+  // next C12 instance can serve requests with its own socket credentials.
+  const owner = Number(process.env.AGORA_WATCH_PARENT_PID);
+  if (owner > 0) setInterval(() => {
+    if (process.ppid !== owner) process.exit(0);
+  }, 1000).unref();
   const port = Number(process.env.AGORA_WATCH_PORT || 18767);
   const bind = process.env.AGORA_WATCH_BIND || "127.0.0.1";
   const cli = process.env.AGORA_WATCH_C12_CLI;

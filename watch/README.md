@@ -76,6 +76,19 @@ Set `AGORA_WATCH_C12_KEY` to 64 random hexadecimal characters
 `/graph/<key>`. Use the same key when restarting the feed. The URL grants
 read access to workspace and tab labels. Use HTTPS outside a trusted LAN.
 
+To restart the mirror automatically with C12, configure an executable launcher
+that exports the feed settings above and uses `exec` to run Node with
+`watch/feed.cjs`. Store the key in a private launcher or configuration file.
+Set the launcher path once on the Mac:
+
+```sh
+defaults write com.stage11.c11.c12 agoraWatchFeedLauncher -string "/absolute/path/to/launcher"
+```
+
+C12 starts the launcher after session restoration and retries on its ten-second
+Agora refresh if the feed exits. Remove the preference to disable automatic
+launch on subsequent starts.
+
 The feed reads the active window on demand and fits its graph to the watch.
 The desktop's camera and manual node drags are local to that window.
 Current C12 builds supply their sidebar model, including observer pairing,
