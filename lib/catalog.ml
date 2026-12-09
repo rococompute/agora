@@ -29,6 +29,14 @@ let browsers root market participant =
   List.map str ids, List.filter_map (fun id ->
     if browser_stopped (dir/id) then Some(str id) else None) ids
 
+let browser_access root market participant all stopped =
+  let dir = Resources.runtime root market/"participants"/participant/"browsers" in
+  List.filter_map (fun browser ->
+    if List.mem browser stopped then None else
+    let id = string browser in
+    try Some (id, json (read (dir/(id^".access.json"))))
+    with Sys_error _ | Yojson.Json_error _ -> None) all
+
 let threads root =
   let dir = root/"runtime" in
   if not (Sys.file_exists dir) then [] else
@@ -58,7 +66,7 @@ let snapshot root disposition =
         let all,stopped=browsers root market name in
         let remote=match Resources.placement root market name with
           | Some j -> Yojson.Safe.Util.member "remoteHost" j | None -> `Null in
-        `Assoc["remoteHost",remote;"name",str name;"provider",field "provider" p;"browsers",`List all;"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
+        `Assoc["remoteHost",remote;"name",str name;"provider",field "provider" p;"browsers",`List all;"browserAccess",`Assoc(browser_access root market name all stopped);"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
       let builds=Observation.build_paths (Resources.runtime root market) in
       `Assoc(base@["participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])

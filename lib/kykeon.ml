@@ -13,7 +13,12 @@ let browser_args root market participant =
   let preview = Resources.runtime root market/"browser-preview" in
   try ["--browser-preview";String.trim(read preview);
        "--browser-log-dir";Resources.runtime root market/"participants"/participant/"browsers"]
-  with Sys_error _ when not (Sys.file_exists preview) -> []
+  with Sys_error _ when not (Sys.file_exists preview) ->
+    match Sys.getenv_opt "BROWSER_HOST_ACCESS" with
+    | Some ("agent" | "viewer" | "devtools") -> ["--browser";"--browser-log-dir";
+        Resources.runtime root market/"participants"/participant/"browsers"]
+    | Some _ -> fail "BROWSER_HOST_ACCESS must be agent, viewer or devtools"
+    | None -> []
 
 let turn root market participant args =
   id participant;

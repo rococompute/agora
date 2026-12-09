@@ -79,10 +79,18 @@ try:
         snapshot = json.loads(cli("service", "snapshot", "--json"))
         return snapshot["runs"][0]["participants"][0]["stoppedBrowsers"]
     lease = browser_dir / (session + ".viewer-lease")
+    access = {"mode": "devtools", "viewerURL": "http://127.0.0.1:8123/" + session,
+              "devtoolsURL": "http://127.0.0.1:8124"}
+    (browser_dir / (session + ".access.json")).write_text(json.dumps(access))
+    def host_endpoints():
+        snapshot = json.loads(cli("service", "snapshot", "--json"))
+        return snapshot["runs"][0]["participants"][0]["browserAccess"]
     with lease.open("xb") as owner:
         fcntl.lockf(owner, fcntl.LOCK_EX)
+        check("local browser endpoints are discoverable", host_endpoints() == {session: access})
         check("a live viewer can be restored", session not in stopped_sessions())
     check("a released viewer lease retires a tab even without a launcher exit", session in stopped_sessions())
+    check("a dead lease hides stale debugger endpoints", host_endpoints() == {})
     lease.unlink()
     (browser_dir / (session + ".html")).write_text("<body>Browser session ended</body>")
     check("a previously ended viewer is retired on first snapshot", session in stopped_sessions())

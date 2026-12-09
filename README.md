@@ -410,6 +410,13 @@ a Solo5 vmnet launcher with `--public-web`, `--tcp-owner`, `--serve-tcp` and `--
 `BROWSER_IMAGE` if the installed browser HVT predates TCP forwarding.
 The browser can also navigate to public IPv4 HTTP and HTTPS sites. Set
 `BROWSER_PUBLIC_WEB=0` in the market launch environment for preview-only QA.
+Set `BROWSER_HOST_ACCESS=viewer` or `BROWSER_HOST_ACCESS=devtools` in the
+market launch environment to request local access even without a project
+preview. `agent` explicitly selects agent-only access. In
+`agora service snapshot --json`, each market participant’s `browserAccess`
+maps active browser IDs to their mode and loopback URLs. Host-side CDP
+allows full control of that session.
+
 The preview runner also needs the Solo5 switch's bin directory on PATH.
 
 For a 12-image run, give the market workers, preview runner, accepted app

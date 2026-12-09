@@ -37,6 +37,10 @@ desktop can follow builds after the VM exits or the desktop reconnects.
 A participant’s optional `remoteHost` names its enrolled runner while its coordinator-local placement lease is held. Local, waiting, and ended agents omit a remote host.
 
 Each participant's `browsers` array lists retained browser session IDs.
+The optional `browserAccess` object maps live browser IDs to their host access
+mode and `viewerURL`. DevTools sessions also include a `devtoolsURL` for CDP
+discovery on the allocator’s loopback interface. Entries expire with the session.
+
 The optional `stoppedBrowsers` array lists the subset whose launcher stopped, whose startup failed, or whose viewer closed.
 Kykeon holds a per-session file lock while the viewer is alive, so Agora can
 also detect an abrupt exit. A desktop closes those viewers on refresh. Keeping their IDs and logs
