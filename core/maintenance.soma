@@ -83,6 +83,8 @@ Fixpoint logs (fuel : nat) (market participant stream cursor : string) : bool :=
     | _ => fail "invalid log cursor" end) end.
 service_dispatch (args : list string) : bool :=
   match args with
+  | "thread" :: flags => ask ("thread" :: flags) show
+  | ["ls"] => ask ["catalog-list"] show
   | ["service", "ensure", "--json"] => ask ["maintenance-ensure"] (fun state =>
       match state with [disposition] => ask ["catalog", disposition] show | _ => fail "invalid service identity" end)
   | ["service", "ensure"] => ask ["maintenance-ensure"] show

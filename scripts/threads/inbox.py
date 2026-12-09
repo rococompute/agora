@@ -1,0 +1,168 @@
+import base64
+import hmac
+import json
+import queue
+import re
+import secrets
+import socketserver
+import subprocess
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import repository
+from plan import line
+from state import landing, locked, save_plan, submit
+
+
+class Inbox(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self, directory, gateway="127.0.0.1"):
+        self.directory = directory
+        self.gateway = gateway
+        self.session = None
+        # A vmnet gateway may only exist once the first VM boots.
+        super().__init__(("", 0), Request)
+
+    def verify_request(self, connection, client_address):
+        # The gateway can appear after bind when the first VM boots. Expose the
+        # listener only on that local address (or the local compute relay).
+        return connection.getsockname()[0] in (self.gateway, "127.0.0.1")
+
+    def new_session(self):
+        token = secrets.token_hex(32)
+        self.session = (token, queue.Queue(maxsize=128))
+        return token
+
+
+class Keyboard(socketserver.UnixStreamServer):
+    """Writable clients are local users with access to the private thread directory."""
+
+    def __init__(self, directory, inbox):
+        self.inbox = inbox
+        path = directory / "keyboard.sock"
+        path.unlink(missing_ok=True)
+        super().__init__(path.name, KeyRequest)
+
+
+class KeyRequest(socketserver.BaseRequestHandler):
+    def handle(self):
+        session = self.server.inbox.session
+        if session:
+            while data := self.request.recv(8192):
+                session[1].put(data, timeout=2)
+
+
+class Request(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(30)
+
+    def log_message(self, *args):
+        pass
+
+    def handle_api(self):
+        try:
+            session = self.server.session
+            if not session or not hmac.compare_digest(
+                self.headers.get("Authorization", "").encode(),
+                ("Bearer " + session[0]).encode(),
+            ):
+                return self.reply(403, {"error": "invalid thread token"})
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= 32 * 1024 * 1024:
+                return self.reply(413, {"error": "request exceeds 32 MiB"})
+            data = json.loads(self.rfile.read(size)) if size else {}
+            d = self.server.directory
+            route = (self.command, self.path)
+            if route == ("GET", "/input"):
+                try:
+                    raw = session[1].get(timeout=4)
+                except queue.Empty:
+                    raw = b""
+                return self.reply(200, raw)
+            if route == ("POST", "/merge-file"):
+                # Git reads three ordinary temporary files; guest data is never a path.
+                with tempfile.TemporaryDirectory() as tmp:
+                    paths = []
+                    for key in ("local", "base", "incoming"):
+                        path = Path(tmp) / key
+                        path.write_bytes(base64.b64decode(data[key], validate=True))
+                        paths.append(path)
+                    merged = subprocess.run(
+                        [
+                            "git",
+                            "merge-file",
+                            "-p",
+                            "-L",
+                            "local",
+                            "-L",
+                            "base",
+                            "-L",
+                            "main",
+                            *paths,
+                        ],
+                        check=False,
+                        capture_output=True,
+                    )
+                    if merged.returncode:
+                        raise ValueError("overlapping or binary changes")
+                    return self.reply(
+                        200, {"data": base64.b64encode(merged.stdout).decode()}
+                    )
+            if route == ("POST", "/land"):
+                return self.reply(200, submit(d, data))
+            with locked(d) as state:
+                if route == ("GET", "/plan"):
+                    result = {"plan": (d / "PLAN.md").read_text()}
+                elif route == ("PUT", "/plan"):
+                    if (
+                        "observed" in data
+                        and data["observed"] != (d / "PLAN.md").read_text()
+                    ):
+                        raise ValueError(
+                            "plan changed during this command; run plan and retry"
+                        )
+                    result = {
+                        "plan": save_plan(
+                            d, state, data["base"], data.get("plan"), data.get("args")
+                        )
+                    }
+                elif route == ("GET", "/checkout"):
+                    base = repository.head(d / "repo")
+                    result = {
+                        "base": base,
+                        "files": repository.snapshot(d / "repo", base),
+                    }
+                elif self.command == "GET" and re.fullmatch(
+                    r"/land/[1-9][0-9]*", self.path
+                ):
+                    result = landing(state, int(self.path.split("/")[-1]))
+                elif route == ("POST", "/done"):
+                    state.update(state="finished", summary=line(data["summary"]))
+                    result = {"summary": state["summary"]}
+                else:
+                    return self.reply(404, {"error": "unknown endpoint"})
+            self.reply(200, result)
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            subprocess.SubprocessError,
+        ) as e:
+            self.reply(409, {"error": str(e)})
+
+    def reply(self, status, value):
+        raw = isinstance(value, bytes)
+        body = value if raw else json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header(
+            "Content-Type", "application/octet-stream" if raw else "application/json"
+        )
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = handle_api

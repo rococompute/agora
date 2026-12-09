@@ -32,6 +32,16 @@ let perform args =
   | ["maintenance-lock"] -> Lwt.return[if Maintenance.acquire(Maintenance.service_lock root) then "locked" else "busy"]
   | ["maintenance-start"] -> Lwt.return[Maintenance.start root]
   | ["maintenance-ensure"] -> Lwt.return[Maintenance.ensure root]
+  | "thread"::args ->
+    Store.get root ["config"] >>= fun config ->
+    (match Sys.getenv_opt "KYKEON_DIR", Option.map Wire.decode config with
+     | None, Some [_;kykeon] -> Unix.putenv "KYKEON_DIR" kykeon | _ -> ());
+    Unix.execvp "python3" (Array.of_list ("python3"::(source()/"scripts/threads/cli.py")::args))
+  | ["catalog-list"] -> Catalog.snapshot root "list" >|= fun snapshot ->
+    List.map (fun run ->
+      let kind = if Yojson.Safe.Util.member "kind" run = str "thread" then "thread" else "market" in
+      String.concat "  " [kind;string(field "id" run);String.concat ", " (strings(field "state" run))])
+      (Yojson.Safe.Util.to_list(field "runs" snapshot))
   | ["catalog";disposition] -> Catalog.snapshot root disposition >|= fun j->[json_text j]
   | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
   | ["logs-read";m;"";"builds";cursor] -> Lwt.return(Observation.read_builds root m cursor)
@@ -43,7 +53,11 @@ let perform args =
   | ["plan-refresh";m] -> Pantheon.render_plan root m >|= fun ()->[]
   | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
-  | ["maintenance-heartbeat"] -> Maintenance.heartbeat root;Lwt.return []
+  | ["maintenance-heartbeat"] ->
+    Maintenance.heartbeat root;
+    if List.exists (fun run -> field "state" run = `List [str "running"]) (Catalog.threads root)
+    then Process.checked ~cwd:root "python3" [source()/"scripts/threads/cli.py";"_maintain"] >|= fun _ -> []
+    else Lwt.return []
   | ["maintenance-roles";m] -> Lwt.return(Maintenance.roles root m)
   | ["maintenance-facts";m;role] -> Lwt.return(Maintenance.facts root m role)
   | ["maintenance-reserve";m;role;count;due] -> Maintenance.reserve root m role count due;Lwt.return []

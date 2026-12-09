@@ -14,6 +14,11 @@ transport, inbox HTTP, subprocesses and local VM provisioning. These adapters
 are intended to shrink as Soma gains the necessary facilities. The tiny
 `agora_host.ml` binding connects them to the Soma controller.
 
+Single-agent [threads](docs/THREADS.md) run an interactive agent in a durable
+Kykeon VM with a shared plan and CI-checked landings. Create one with
+`./agora thread new --repo DIR --goal FILE --agent codex`, then use
+`./agora thread start ID`. C12 opens its plan and writable agent terminal.
+
 ## Runtime layout
 
 - One native Soma Agora controller, invoked through `./agora`.

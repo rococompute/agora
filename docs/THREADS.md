@@ -1,0 +1,276 @@
+# Threads: one durable agent, a plan file, no Pantheon
+
+Status: implemented. Create a thread with `agora thread new`, then run
+`agora thread start ID` with the returned ID. Self-merge defaults to off
+and operator plan edits default to on. Use `agora thread attach ID` for the
+writable terminal, `agora thread watch ID` for read-only access, and
+`agora thread panel ID` for plan progress and landing review. C12 opens
+the plan and writable terminal together. Ctrl-] detaches a terminal.
+
+Build Agora and Kykeon's guest image before starting a thread. The host
+requires Python 3.10+, tmux, Git, Go and Zig. As with market CI, the
+agent VM and CI VM must be able to run concurrently. For a model-free
+exercise, run `python3 test/threads.py` from the Agora checkout.
+
+The seed is the source repository's committed HEAD. A thread owns a bare Git
+repository at `runtime/ID/repo`; inspect it with `git -C runtime/ID/repo log main`.
+The checkout protocol carries regular files and their executable bits. The
+root names PLAN.md, GOAL.md and INSTRUCTIONS.md belong to the thread.
+A restart restores the last viable pending stack or main together with the
+canonical plan. Unsubmitted edits live in the current VM.
+
+The inbox uses Bearer authentication. Checkout and landing JSON encode file
+contents as base64. A landing carries its base commit and the changed paths
+(additions, replacements and deletions), title and note. The host constructs
+the Git commit and review diff. Use `land --status N` for the result or
+rejection reason. A refresh rebases local edits and reports conflicting files.
+Each thread runs its own supervisor and private tmux socket. Only the local
+terminal relay accepts operator keystrokes.
+
+A **thread** is one long-running agent working toward a goal in a durable
+Kykeon VM, the way an Amp thread works: you give it a goal, it plans, works,
+and lands changes, and you can talk to it while it runs. There is no
+Pantheon in the loop: no coordinator nodes, chain, tasks, bids, attestations
+or votes. In place of an agent's built-in TODO tools it keeps a **plan
+file**, and in place of a Pantheon merge it **lands** its work through a host
+command that runs CI and obeys a **self-merge toggle**.
+
+## Why not a monopoly market
+
+A one-participant market is the closest thing today, but it is still a
+Pantheon market:
+
+- The agent plays every role in turn. As leader it drafts a task, as
+  implementer it bids a patch, as leader again it reviews its own diff, and
+  Pantheon merges after CI.
+- Each request starts a fresh session (`prompts/monopoly.md`), so nothing
+  carries from one step to the next except the repository.
+- The operator only watches: `participant watch ID NAME --agent` attaches
+  read-only.
+
+A thread keeps the parts that work (the durable VM, tmux session,
+maintenance restarts, workspace service, CI guest, C12 layout) and drops the
+ceremony.
+
+## What a thread is
+
+- **One durable VM**, as in `lib/durable.ml`: the agent's interactive CLI
+  in a tmux session on the `agora` server, restarted by maintenance if the
+  VM dies. Its allow-list holds only its model route and one host endpoint,
+  the thread inbox below. Every command it runs executes in the guest.
+- **A goal** (`--goal FILE`) and a repository (`--repo DIR`), as for a
+  market.
+- **Instructions** from a new `prompts/thread.md`, written into the
+  workspace as `INSTRUCTIONS.md`: work toward the goal, keep the plan
+  current, land work in small checked steps, and say when the goal is done.
+- **A plan file**, `PLAN.md`, kept with the `plan` command.
+- **A `land` command** that hands a change to the host.
+- **A writable pane** in C12, so the operator can type to the agent.
+
+## The plan file
+
+The plan is the agent's TODO list, kept in a file instead of inside its
+session. Three things make a file better than in-session TODOs:
+
+- **It survives restarts.** A restarted VM starts a fresh session with no
+  context. The new session reads `PLAN.md` and carries on from where the
+  last one stopped. The plan is the thread's memory.
+- **The operator can see and steer it.** C12 shows it in the left pane, as
+  it does a market's `runtime/ID/plan.md`. If operator edits are allowed,
+  you can reorder, add or strike items mid-run, and the agent sees the change
+  when it next reads the plan.
+- **It is a record.** What was planned, what got done and why, kept next to
+  the work.
+
+### Format
+
+Plain checkbox Markdown, so it reads well anywhere and C12 can count
+progress:
+
+```markdown
+# Plan
+
+Goal: one line restating the goal.
+
+- [x] 1. Parse the config file
+  Landed in a1b2c3d. Tests in test/config.sh.
+- [ ] 2. Add the --dry-run flag
+  Blocked on 3: the runner has no way to skip writes yet.
+- [ ] 3. Give the runner a no-write mode
+```
+
+### The `plan` command
+
+An agent rewriting a free-form file drifts: items get renumbered, notes get
+lost, checkboxes change shape. A small in-guest command keeps the format
+fixed:
+
+```sh
+plan                     # print the plan
+plan add "text"          # append an item
+plan add --after 2 "text"
+plan done N              # check an item off
+plan undo N              # uncheck it
+plan note N "text"       # add a note under an item
+plan move N --after M    # reorder
+plan drop N "why"        # strike an item, keeping the reason
+```
+
+Each call edits `PLAN.md` and pushes it to the host right away. That
+matters because the workspace is not a live mount: files reach the host only
+at checkpoints (startup fetch and guest exit or timeout), so a plan edited
+any other way would not show in C12 until the VM next checkpoints. The agent
+can still edit `PLAN.md` by hand. A `plan push` sends whatever the file
+holds, and the host rejects a file that no longer parses.
+
+### Operator edits
+
+If operator edits are allowed, C12's plan view becomes editable (or
+`agora thread plan ID --edit` opens it in `$EDITOR`). The host keeps the
+canonical copy. The guest's next `plan` call fetches it first, so an
+operator edit is never silently overwritten. If both changed the same item
+since the guest last fetched, the call fails with a message telling the
+agent to run `plan` and redo its change.
+
+## Landing work and the self-merge toggle
+
+The thread has its own governed repository on the host,
+`runtime/ID/repo`, created from `--repo`. The guest can't write it. It gets
+its checkout through the workspace service and hands changes back with
+`land`:
+
+```sh
+land --title "Add the --dry-run flag" "what changed and how it was checked"
+```
+
+`land` sends the guest's diff against the base it checked out, as
+`pantheon-inbox done` does today. The host then:
+
+1. Rejects the diff if its base is no longer the repository's head, with a
+   message telling the agent to run `land --refresh` (fetch the new head and
+   rebase its edits) and try again.
+2. Applies the diff to a branch `land/N` and runs `--ci` in a CI guest, as
+   markets do now.
+3. If CI fails, reports the output back to the agent, and the branch is
+   dropped.
+4. If CI passes:
+   - with self-merge **on**, fast-forwards `main` to the branch and tells the
+     agent the commit;
+   - with self-merge **off**, keeps the branch as a pending landing and tells
+     the agent it is waiting for the operator. The agent can keep working on
+     other plan items, stacked on its own pending work or not.
+
+The operator handles pending landings:
+
+```sh
+agora thread pending ID          # list pending landings with their diffs
+agora thread merge ID N          # merge one
+agora thread reject ID N "why"   # reject one; the reason goes to the agent
+```
+
+C12 can show the same thing as a list with Merge and Reject buttons.
+
+The toggle is enforced on the host, never by the prompt. The guest has no
+write access to the governed repository, so with self-merge off the agent
+cannot merge whatever its instructions say. The toggle can be flipped while
+the thread runs:
+
+```sh
+agora thread set ID --self-merge on|off
+```
+
+Flipping it on does not merge pending landings. They still wait for
+`thread merge`.
+
+## Talking to the agent
+
+This is what makes it feel like a thread rather than a market. Today C12's
+agent pane attaches read-only, because markets are hands-off. A thread pane
+attaches writable, so the operator can type prompts, answer questions, or
+interrupt. Only the terminal goes through the host's tmux. The agent and
+every command it runs stay in the guest, so the rule that nothing an agent
+runs executes on the host still holds.
+
+Read-only viewers stay possible (`agora thread watch ID`), for a second
+screen or for someone else.
+
+## The thread inbox
+
+The guest reaches one host endpoint for `plan` and `land`, served like the
+Pantheon inbox: an HTTP server on the vmnet gateway, one token per thread,
+and the VM's allow-list holding only its model route and this port. It
+answers:
+
+- `GET /plan`, `PUT /plan`: fetch and push the plan;
+- `GET /checkout`: the repository at head, for `land --refresh`;
+- `POST /land`: a diff, a title and a note;
+- `GET /land/N`: a landing's state (CI running, failed, merged, pending,
+  rejected).
+
+The guest side is one `thread` command in Kykeon's image, next to
+`pantheon-inbox`, with `plan` and `land` as its subcommands (or as short
+aliases).
+
+## Lifecycle
+
+```sh
+agora thread new --repo DIR --goal FILE --agent claude \
+  [--ci 'sh test.sh'] [--self-merge on|off] [--operator-edits on|off]
+agora thread start ID
+agora thread stop ID
+agora thread teardown ID      # delete everything, as market teardown does
+agora ls                      # threads listed with markets, marked as threads
+```
+
+- **Restarts.** If the VM dies, maintenance starts a new session as it does
+  for durable participants. The new session reads `INSTRUCTIONS.md` and
+  `PLAN.md` and continues. The dead session's screen is kept in
+  `durable-previous.log`.
+- **Finishing.** When the agent believes the goal is met, it runs
+  `thread done "summary"`. The thread stops its VM and keeps the repository,
+  plan and history. With self-merge off, pending landings stay pending until
+  the operator handles them. `thread start` on a finished thread starts a new
+  session with the same plan, for follow-up work.
+- **No turn budget.** As with standing markets, a thread runs until it says
+  it is done or the operator stops it.
+
+## C12
+
+A thread workspace uses the market layout: the plan on the left, the
+agent's pane on the right, with a progress count (3 of 7) taken from the
+checkboxes. Differences from a market:
+
+- the agent pane is writable;
+- there is no Pantheon node tab;
+- pending landings appear under the plan when self-merge is off.
+
+## Implementation steps
+
+1. **Thread registry and lifecycle** in agora: `thread new/start/stop/
+   teardown`, with the governed repository and no Pantheon nodes. Reuse
+   `Durable.run` with a thread prompt and without `--pantheon-inbox`.
+2. **Thread inbox server** on the host, with plan storage and landing
+   (diff, CI guest, branch, toggle).
+3. **`thread` command in Kykeon's guest image** (`plan`, `land`, `done`),
+   and an `agent.sh --thread-inbox` option that puts the inbox in the
+   allow-list.
+4. **`prompts/thread.md`.**
+5. **Maintenance**: restart dead thread sessions; keep pending landings
+   across agora restarts.
+6. **C12**: thread workspaces, writable agent pane, plan progress, pending
+   landings with Merge and Reject.
+7. **Tests**: a model-free thread with a `sh` agent that runs `plan` and
+   `land` against a CI command, covering self-merge on, off, reject, stale
+   base, and a VM restart that resumes from the plan.
+
+## Open questions
+
+- **Default for self-merge.** Off is the safer default; on is closer to how
+  an Amp thread behaves.
+- **Operator edits to the plan.** On by default, or opt in?
+- **Several threads on one repository.** Each thread has its own governed
+  repository here. Sharing one (several agents, each with its own plan,
+  landing on the same `main`) would need the stale-base rule to carry more
+  weight, and may be where threads and markets meet.
+- **Handoff.** An Amp-style handoff (start a fresh thread seeded with this
+  one's plan and a summary) could be `agora thread fork ID`.

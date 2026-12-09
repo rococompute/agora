@@ -1,0 +1,229 @@
+import contextlib
+import fcntl
+import json
+import os
+import selectors
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import plan
+import repository as repo
+
+
+def atomic(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(value.encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def locked(directory):
+    with (directory / "thread.lock").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = directory / "thread.json"
+        original = path.read_text()
+        state = json.loads(original)
+        if "decision" in state:
+            finish_decision(directory, state)
+            atomic(path, json.dumps(state))
+        yield state
+        updated = json.dumps(state, ensure_ascii=False)
+        if updated != original:
+            atomic(path, updated)
+
+
+def save_plan(directory, state, base, value=None, args=None):
+    path = directory / "PLAN.md"
+    current = path.read_text()
+    if args is not None:
+        _, latest = plan.parse(current)
+        next_id = max(state["next_item"], max(latest, default=0) + 1)
+        if base != current:
+            old_goal, old = plan.parse(base)
+            if old_goal != plan.parse(current)[0]:
+                raise ValueError("plan goal changed; run plan and retry")
+            targets = []
+            if args and args[0] != "add" and len(args) > 1:
+                targets.append(int(args[1]))
+            if "--after" in args[:-1]:
+                targets.append(int(args[args.index("--after") + 1]))
+            for target in targets:
+                if target not in old or latest.get(target) != old[target]:
+                    raise ValueError(f"plan item {target} changed; run plan and retry")
+        base = current
+        value = plan.change(current, args, next_id)
+    goal, proposed = plan.parse(value)
+    if base != current:
+        old_goal, old = plan.parse(base)
+        current_goal, latest = plan.parse(current)
+        if (
+            list(old) != list(proposed)
+            or list(old) != list(latest)
+            or old_goal != goal
+            or old_goal != current_goal
+        ):
+            raise ValueError("plan order or goal changed; run plan and retry")
+        for n in proposed:
+            if proposed[n] != old[n]:
+                if latest[n] != old[n]:
+                    raise ValueError(f"plan item {n} changed; run plan and retry")
+                latest[n] = proposed[n]
+        value = plan.render(goal, latest)
+    state["next_item"] = max(state["next_item"], max(proposed, default=0) + 1)
+    atomic(path, value)
+    return value
+
+
+def pending_base(state, base, head):
+    """Only permit stacks rooted at today's main tip."""
+    parents = {
+        v["commit"]: v["base"] for v in state["landings"] if v["state"] == "pending"
+    }
+    while base in parents:
+        base = parents[base]
+    return base == head
+
+
+def landing(state, n):
+    if not isinstance(n, int) or n < 1 or n > len(state["landings"]):
+        raise ValueError("unknown landing")
+    return state["landings"][n - 1]
+
+
+def finish_decision(directory, state):
+    """Replay a journaled decision if the host exited between the two Git refs."""
+    gitdir = directory / "repo"
+    number, action = state["decision"]
+    item = landing(state, number)
+    if action == "merge" and repo.head(gitdir) != item["commit"]:
+        repo.git(gitdir, "update-ref", "refs/heads/main", item["commit"], item["base"])
+    repo.git(gitdir, "update-ref", "-d", f"refs/heads/land/{number}")
+    item["state"] = "merged" if action == "merge" else "rejected"
+    del state["decision"]
+
+
+def decide(directory, state, item, action, reason=""):
+    if item["state"] != "pending":
+        raise ValueError("landing is not pending")
+    if action == "merge":
+        if repo.head(directory / "repo") != item["base"]:
+            raise ValueError(
+                "merge the parent first or refresh against the current main"
+            )
+    else:
+        item["reason"] = plan.line(reason)
+    state["decision"] = [item["id"], action]
+    atomic(directory / "thread.json", json.dumps(state))
+    finish_decision(directory, state)
+
+
+def run_ci(launcher, work, run_dir, command):
+    args = [
+        launcher,
+        "sh",
+        "--workspace-dir",
+        work,
+        "--run-dir",
+        run_dir,
+        "--timeout",
+        "240",
+        "--console",
+        "raw",
+        "--stdin-null",
+        "--",
+        "-c",
+        command,
+    ]
+    # A guest may generate more console text than the host has RAM. Drain the
+    # pipe continuously and retain a bounded diagnostic tail for the operator.
+    tail = bytearray()
+    deadline = time.monotonic() + 300
+    with subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        env=dict(os.environ, KYKEON_JJ="0"),
+    ) as proc:
+        try:
+            with selectors.DefaultSelector() as events:
+                events.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not events.select(remaining):
+                        raise TimeoutError("thread CI guest timed out")
+                    data = os.read(proc.stdout.fileno(), 65536)
+                    if not data:
+                        break
+                    tail.extend(data)
+                    del tail[:-16384]
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        finally:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    output = tail.decode(errors="replace")
+    return code == 0 and "[application] agent exited with status 0" in output, output
+
+
+def submit(directory, request):
+    gitdir = directory / "repo"
+    with locked(directory) as state:
+        base = request["base"]
+        if not pending_base(state, base, repo.head(gitdir)):
+            raise ValueError("stale base; run land --refresh")
+        active = next((v for v in state["landings"] if v["state"] == "ci"), None)
+        if active:
+            raise ValueError(
+                f"CI is running for land/{active['id']}; check its status first"
+            )
+        title = plan.line(request["title"])
+        note = plan.line(request["note"])
+        commit = repo.commit_changes(gitdir, base, request["changes"], title, note)
+        number = len(state["landings"]) + 1
+        item = {
+            "id": number,
+            "base": base,
+            "commit": commit,
+            "title": title,
+            "note": note,
+            "state": "ci",
+        }
+        state["landings"].append(item)
+        config = dict(state)
+        repo.git(gitdir, "update-ref", f"refs/heads/land/{number}", commit)
+    passed, output = False, ""
+    try:
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            repo.materialize(repo.snapshot(gitdir, commit), work)
+            if config["ci"]:
+                passed, output = run_ci(config["launcher"], work, tmp, config["ci"])
+            else:
+                passed = True
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        output = str(exc)
+    with locked(directory) as state:
+        item = landing(state, number)
+        item["output"] = output
+        if not passed:
+            item["state"] = "failed"
+            repo.git(gitdir, "update-ref", "-d", f"refs/heads/land/{number}", commit)
+        else:
+            item["state"] = "pending"
+            if state["self_merge"] and repo.head(gitdir) == base:
+                decide(directory, state, item, "merge")
+        return dict(item)

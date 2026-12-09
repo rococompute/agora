@@ -29,6 +29,18 @@ let browsers root market participant =
   List.map str ids, List.filter_map (fun id ->
     if browser_stopped (dir/id) then Some(str id) else None) ids
 
+let threads root =
+  let dir = root/"runtime" in
+  if not (Sys.file_exists dir) then [] else
+  Sys.readdir dir |> Array.to_list |> List.sort String.compare |> List.filter_map (fun id ->
+    if not (valid_id id) then None else
+    try
+      let cfg = json (read (dir/id/"thread.json")) in
+      let agent = field "agent" cfg in
+      Some (`Assoc ["id",str id;"kind",str "thread";"state",`List [field "state" cfg];
+        "participants",`List [`Assoc ["name",agent;"provider",agent]]])
+    with Sys_error _ -> None)
+
 let snapshot root disposition =
   Store.list root ["markets"] >>= fun ids ->
   Lwt_list.map_s(fun market->
@@ -50,7 +62,7 @@ let snapshot root disposition =
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])
     with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
   `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;
-    "service",`Assoc["running",`Bool(Maintenance.running root)];"runs",`List runs]
+    "service",`Assoc["running",`Bool(Maintenance.running root)];"runs",`List (runs @ threads root)]
 let dashboard root =
   snapshot root "snapshot" >|= fun j->
   let running=field "running" (field "service" j)=`Bool true in
