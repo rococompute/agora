@@ -32,6 +32,9 @@ let perform args =
   | ["maintenance-lock"] -> Lwt.return[if Maintenance.acquire(Maintenance.service_lock root) then "locked" else "busy"]
   | ["maintenance-start"] -> Lwt.return[Maintenance.start root]
   | ["maintenance-ensure"] -> Lwt.return[Maintenance.ensure root]
+  | "group"::args ->
+    (* agoras joined around one coordinator: scripts/group/cli.py *)
+    Unix.execvp "python3" (Array.of_list ("python3"::(source()/"scripts/group/cli.py")::args))
   | "thread"::args ->
     Store.get root ["config"] >>= fun config ->
     (match Sys.getenv_opt "KYKEON_DIR", Option.map Wire.decode config with

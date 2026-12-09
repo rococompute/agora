@@ -19,6 +19,12 @@ Kykeon VM with a shared plan and CI-checked landings. Create one with
 `./agora thread new --repo DIR --goal FILE --agent codex`, then use
 `./agora thread start ID`. C12 opens its plan and writable agent terminal.
 
+Agoras on several machines can join one [group](docs/GROUPS.md) around a
+single coordinator: `./agora group coordinate` and `./agora group serve` on
+one, `./agora group invite` there, and `./agora group join CODE` on each of
+the others. A group never has two coordinators: an agora that coordinates
+can't join one, and a member can't start coordinating until it leaves.
+
 ## Runtime layout
 
 - One native Soma Agora controller, invoked through `./agora`.
@@ -364,6 +370,7 @@ python3 test/maintenance.py          # native process crash/recovery
 python3 test/maintenance.py --vm     # also kills/restores a real shell VM
 python3 test/continuation.py         # six agent protocols, synthetic network failures
 python3 test/desktop.py              # concurrent ensure, retained catalog, log following
+python3 test/group.py                # three agoras, never two coordinators in a group
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
