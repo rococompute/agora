@@ -3,7 +3,8 @@
 The app source is `Agora.soma`. It uses Soma Mobile's checked graph
 declaration. The host feed reads the same Agora registry as C12 and runs D3-force
 using C12's radial layout and edge avoidance. The watch draws the resulting
-positions as an unlabeled map. VoiceOver can read the graph’s node names.
+positions as an unlabeled map. Hold the map for half a second to feel a tap
+and see it briefly shrink, expand, and settle. Reduce Motion keeps the map still. VoiceOver can read the graph’s node names.
 
 The Running agents complication counts participant workers across this Agora
 registry, including workers placed on remote runners. It uses Agora's process

@@ -2,6 +2,6 @@ Require Import Mobile.
 
 graph := GraphApp "Agora" "runningAgents" "Running agents" false (fun visible => visible).
 count := MetricFormat "" "".
-main := FamilyGraphApp graph
+main := FamilyGraphHoldFeedback (FamilyGraphApp graph
   (FaceLayout (Some (MetricFormat "Agents: " "")) (Some count)
-    (Some ("Running agents", count))).
+    (Some ("Running agents", count)))).
