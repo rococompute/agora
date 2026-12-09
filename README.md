@@ -88,7 +88,10 @@ services and durable sessions, ends any process whose command line names the
 market's runtime directory (a VM or service that lost its supervisor), and
 removes the market's registry entry, workspace histories and
 `.agora/runtime/ID`. Nothing is archived. C12 closes the market's workspace on
-its next refresh.
+its next refresh. Closing a managed market or thread workspace in C12 also
+requests teardown. The sidebar confirmation covers the run’s local repository
+and plan. Export any commits you want to keep before confirming. Quitting or
+reinstalling C12 preserves the run, as does closing a window.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
