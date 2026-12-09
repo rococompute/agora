@@ -1,9 +1,6 @@
 Require Import Mobile.
 
-(** Display the graph with its names visible on launch. Both the watch's
-    primary gesture and the label control apply this transition. *)
-toggle_labels (visible : bool) := negb visible.
-graph := GraphApp "Agora" "runningAgents" "Running agents" true toggle_labels.
+graph := GraphApp "Agora" "runningAgents" "Running agents" false (fun visible => visible).
 count := MetricFormat "" "".
 main := FamilyGraphApp graph
   (FaceLayout (Some (MetricFormat "Agents: " "")) (Some count)

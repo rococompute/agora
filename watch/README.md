@@ -3,8 +3,7 @@
 The app source is `agora_watch.soma`. It uses Soma Mobile's checked graph
 declaration. The host feed reads the same Agora registry as C12 and runs D3-force
 using C12's radial layout and edge avoidance. The watch draws the resulting
-positions. Labels start visible. Double-tap the graph, use the watch's double-tap
-hand gesture (supported hardware with watchOS 11+), or tap the tag control.
+positions as an unlabeled map. VoiceOver can read the graph’s node names.
 
 The Running agents complication counts participant workers across this Agora
 registry, including workers placed on remote runners. It uses Agora's process
@@ -64,3 +63,19 @@ soma/_build/install/default/bin/soma watch agora/watch/agora_watch.soma \
 Open the resulting Xcode project, select your signing team for both targets,
 and run on the paired watch. A device project contains the endpoint in both
 targets so the complication can fetch even when the watch app is closed.
+
+## Mirror the active C12 window
+
+To show the laptop sidebar hierarchy on the watch, run a feed with
+`AGORA_WATCH_C12_CLI` pointing to the C12 app's bundled CLI.
+Set `C12_GRAPH_RESOURCES` to its watch-capable sidebar-graph directory.
+Set `AGORA_WATCH_C12_KEY` to 64 random hexadecimal characters
+(`openssl rand -hex 32`) and build the watch app with a feed URL ending in
+`/graph/<key>`. Use the same key when restarting the feed. The URL grants
+read access to workspace and tab labels. Use HTTPS outside a trusted LAN.
+
+The feed reads the active window on demand and fits its graph to the watch.
+The desktop's camera and manual node drags are local to that window.
+Current C12 builds supply their sidebar model, including observer pairing,
+theme and focus. Older builds supply the workspace tree with its groups,
+areas, panel titles and focus. The complication still counts Agora workers.

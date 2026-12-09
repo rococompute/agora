@@ -28,3 +28,25 @@ assert.ok(!nodes.has("market/done/agent/old"));
 assert.equal(graph({version: 1, runs: []}).metrics.runningAgents, 0);
 assert.throws(() => graph({version: 1, runs: [{id: "broken", error: "unavailable"}]}));
 assert.throws(() => graph({version: 1, runs: [{id: "old", state: [], participants: [{ name: "worker" }]}]}));
+
+const {windowGraph} = require("../watch/c12-window.cjs");
+const path = require("node:path");
+const sidebar = path.resolve(process.env.C12_GRAPH_RESOURCES || path.join(__dirname, "../../c12/Resources/sidebar-graph"));
+const render = window => windowGraph(window, require(path.join(sidebar, "graph.js")),
+  require(path.join(sidebar, "vendor/d3.min.js")), require(path.join(sidebar, "radial-layout.js")),
+  require(path.join(sidebar, "edge-avoidance.js")));
+const identity = {root: "/state", market: "todo", participant: "codex"};
+const surface = stream => ({id: stream, type: stream === "browser" ? "browser" : "terminal",
+  title: stream, agoraObserver: {...identity, stream}, remoteCompute: true});
+const sidebarGraph = {
+  selectedId: "ws", theme: {muted:"#657b83", accent:"#268bd2", waiting:"#268bd2"},
+  items: [{kind: "group", id: "folder", name: "Agora", members: [{id: "ws", panes: [{
+    id: "pane", focused: true, surfaces: ["agent", "node", "browser"].map(surface),
+  }]}]}],
+};
+const mirrored = render({sidebar_graph: sidebarGraph});
+assert.deepEqual(mirrored.map(n => n.id), ["folder", "pane", "agent", "browser"]);
+assert.equal(mirrored.find(n => n.id === "browser").label, "codex browser");
+assert.equal(mirrored.find(n => n.id === "browser").rgb, 0x6c71c4);
+assert.equal(mirrored.find(n => n.id === "agent").rgb, 0xd33682);
+assert.equal(mirrored.find(n => n.id === "pane").rgb, 0x268bd2);

@@ -64,21 +64,37 @@ function graph(catalog, hasPlan = () => false) {
 if (require.main === module) {
   const port = Number(process.env.AGORA_WATCH_PORT || 18767);
   const bind = process.env.AGORA_WATCH_BIND || "127.0.0.1";
+  const cli = process.env.AGORA_WATCH_C12_CLI;
+  const key = process.env.AGORA_WATCH_C12_KEY;
+  if (cli && !/^[a-f0-9]{64}$/.test(key || "")) throw new Error("Set AGORA_WATCH_C12_KEY to a random 32-byte hex value");
+  const route = cli ? "/graph/" + key : "/graph";
+  const model = cli && require(path.resolve(resources, "graph.js"));
+  if (cli && typeof model !== "function") throw new Error("Point C12_GRAPH_RESOURCES at C12's watch-capable sidebar-graph directory");
+  const {windowGraph} = require("./c12-window.cjs");
+  async function readWindow() {
+    const {stdout} = await execFile(cli, ["--id-format", "both", "rpc", "system.tree", JSON.stringify({scope: "window", include_sidebar_graph: true})],
+      {timeout: 5000, maxBuffer: 8 * 1024 * 1024});
+    const [window] = JSON.parse(stdout).windows;
+    if (!window) throw new Error("No active C12 window");
+    return windowGraph(window, model, d3, radial, edgeAvoidance);
+  }
   let cached, expires = 0, inFlight;
   function snapshot() {
     if (Date.now() < expires) return cached;
-    if (!inFlight) inFlight = execFile(agora, ["service", "snapshot", "--json"], {
+    if (!inFlight) inFlight = Promise.all([cli ? readWindow() : null, execFile(agora, ["service", "snapshot", "--json"], {
       cwd: path.dirname(agora), timeout: 8000, maxBuffer: 8 * 1024 * 1024
-    }).then(({ stdout }) => {
+    })]).then(([windowNodes, {stdout}]) => {
       const catalog = JSON.parse(stdout);
-      cached = JSON.stringify(graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md"))));
+      const feed = graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md")));
+      if (windowNodes) feed.nodes = windowNodes;
+      cached = JSON.stringify(feed);
       expires = Date.now() + 3000;
       return cached;
     }).finally(() => { inFlight = undefined; });
     return inFlight;
   }
   http.createServer(async (req, res) => {
-    if (req.method !== "GET" || req.url !== "/graph") { res.writeHead(404).end(); return; }
+    if (req.method !== "GET" || req.url !== route) { res.writeHead(404).end(); return; }
     try {
       const body = await snapshot();
       res.writeHead(200, {"Content-Type":"application/json","Cache-Control":"no-store"}).end(body);
@@ -86,6 +102,6 @@ if (require.main === module) {
       console.error("Graph snapshot unavailable:", error.message);
       res.writeHead(503, {"Cache-Control":"no-store"}).end("Graph unavailable");
     }
-  }).listen(port, bind, () => console.log("Agora watch feed listening on", bind, port, "/graph"));
+  }).listen(port, bind, () => console.log("Agora watch feed listening on", bind, port));
 }
 module.exports = { graph };
