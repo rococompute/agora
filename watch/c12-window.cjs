@@ -43,7 +43,7 @@ function windowGraph(window, model, d3, radial, edgeAvoidance) {
   sim.tick(300);
   const rgb = color => Number.parseInt(d3.color(color).formatHex().slice(1), 16);
   return {nodes: nodes.map(n => ({id: n.id, parent: n.parent ?? null, label: n.label, x: n.x, y: n.y, waiting: !!n.waiting,
-    rgb: rgb(n.ring ? theme.accent : n.color)})),
+    rgb: rgb(n.fillColor || (n.ring ? theme.accent : n.color))})),
     edges: links.map(l => ({source: l.source.id, target: l.target.id, rgb: rgb(l.color || theme.edge), width: l.width}))};
 }
 module.exports = {windowGraph};
