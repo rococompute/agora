@@ -39,8 +39,10 @@ and only serves `GET /graph`.
 ## Physical watch
 
 Use a feed URL the watch can resolve and reach. On a trusted Wi-Fi network,
-set `AGORA_WATCH_BIND` to the Agora host's LAN IP when starting the feed and
-use the host's Bonjour name, for example `http://my-mac.local:18767/graph`.
+set `AGORA_WATCH_BIND` to the Agora host's LAN IP when starting the feed.
+Use that same IP in `FEED_URL`, for example `http://192.168.1.20:18767/graph`.
+This avoids relying on the watch resolving a Bonjour name. If DHCP changes
+the address, update the listener and rebuild the app with the new URL.
 This opt-in makes the read-only graph available to clients that can reach that
 interface. For a private HTTPS proxy, keep the feed on loopback. A tailnet host
 can serve it at a dedicated unused HTTPS port, subject to its tailnet policy:
