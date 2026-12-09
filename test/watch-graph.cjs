@@ -50,3 +50,11 @@ assert.equal(mirrored.find(n => n.id === "browser").label, "codex browser");
 assert.equal(mirrored.find(n => n.id === "browser").rgb, 0x6c71c4);
 assert.equal(mirrored.find(n => n.id === "agent").rgb, 0xd33682);
 assert.equal(mirrored.find(n => n.id === "pane").rgb, 0x268bd2);
+
+// Focus and a request for attention may share a color but only the latter pulses.
+assert.equal(mirrored.find(n => n.id === "pane").waiting, false);
+const tabs = sidebarGraph.items[0].members[0].panes[0].surfaces;
+tabs.find(s => s.id === "browser").waiting = true;
+const waiting = render({sidebar_graph: sidebarGraph}).filter(n => n.waiting);
+assert.deepEqual(waiting.map(n => n.id), ["browser"]);
+assert.equal(waiting[0].rgb, 0x268bd2);
