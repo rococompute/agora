@@ -491,3 +491,6 @@ the macOS vmnet network policy stay on the coordinator. A runner disconnect
 ends the guest; already running guests are never migrated. If no eligible
 host has capacity, placement waits. Active VMs consume their reservations
 even when they are idle.
+
+The [Soma Apple Watch app](watch/README.md) displays the Agora graph and offers
+a watch-face complication showing the total number of live participant workers.

@@ -1,0 +1,91 @@
+// Read-only feed for graph clients. The watch receives settled D3 positions,
+// so the physics simulation is shared by every observer of this snapshot.
+const path = require("node:path");
+const fs = require("node:fs");
+const http = require("node:http");
+const { promisify } = require("node:util");
+const execFile = promisify(require("node:child_process").execFile);
+const agora = path.resolve(__dirname, "../agora");
+const resources = process.env.C12_GRAPH_RESOURCES || [
+  path.resolve(__dirname, "../../c12/Resources/sidebar-graph"),
+  "/Applications/c12.app/Contents/Resources/sidebar-graph",
+].find(dir => fs.existsSync(path.join(dir, "radial-layout.js")));
+if (!resources) throw new Error("Set C12_GRAPH_RESOURCES to C12's sidebar-graph directory");
+const d3 = require(path.resolve(resources, "vendor/d3.min.js"));
+const radial = require(path.resolve(resources, "radial-layout.js"));
+const edgeAvoidance = require(path.resolve(resources, "edge-avoidance.js"));
+
+function graph(catalog, hasPlan = () => false) {
+  if (catalog.version !== 1 || !Array.isArray(catalog.runs)) throw new Error("Unsupported Agora catalog");
+  const nodes = [], links = [];
+  let runningAgents = 0;
+  const conditions = new Set(["running", "orphan", "missing", "clean", "crashed"]);
+  function add(id, parent, label, rgb, r, pantheonRole) {
+    nodes.push({ id, parent, label, rgb, r, pantheonRole, pantheonMarket: parent });
+    if (parent) links.push({ source: parent, target: id });
+  }
+  add("agora", null, "Agora", 0x93a1a1, 8);
+  for (const run of catalog.runs) {
+    if (run.error) throw new Error("Incomplete Agora catalog");
+    const market = "market/" + run.id;
+    add(market, "agora", run.id, 0x93a1a1, 10);
+    if (hasPlan(run.id)) add(market + "/plan", market, "plan.md", 0x93a1a1, 10, "plan");
+    for (const p of run.participants) {
+      // Mirrors Resources.alive: an orphan still has a live child process.
+      if (!conditions.has(p.process)) throw new Error("Unknown Agora worker condition");
+      const alive = p.process === "running" || p.process === "orphan";
+      if (alive) runningAgents++;
+      if (run.state.includes("finished") && !alive) continue;
+      const agent = market + "/agent/" + p.name;
+      add(agent, market, p.name, p.remoteHost ? 0xd33682 : alive ? 0xeee8d5 : 0x657b83, 12, "agent");
+      const stopped = new Set(p.stoppedBrowsers);
+      for (const id of p.browsers || []) {
+        if (!stopped.has(id)) add(agent + "/browser/" + id, agent, p.name + " browser", 0x6c71c4, 14);
+      }
+    }
+    if (run.building) add(market + "/build", market, "Build", 0xd33682, 12);
+  }
+  const clearance = n => n.r + 10 + Math.min(26, n.label.length * 1.4);
+  radial(nodes, clearance);
+  for (const n of nodes) { n.x = n.targetX; n.y = n.targetY; }
+  const sim = d3.forceSimulation(nodes).stop()
+    .force("link", d3.forceLink(links).id(n => n.id).strength(0.15)
+      .distance(l => Math.hypot(l.source.targetX-l.target.targetX, l.source.targetY-l.target.targetY)))
+    .force("charge", d3.forceManyBody().strength(-40))
+    .force("collision", d3.forceCollide().radius(clearance))
+    .force("edges", edgeAvoidance(d3).links(links))
+    .force("x", d3.forceX(n => n.targetX).strength(0.35))
+    .force("y", d3.forceY(n => n.targetY).strength(0.35))
+    .alphaDecay(0.035);
+  sim.tick(160);
+  return { version: 1, metrics: { runningAgents }, nodes: nodes.map(({id,parent,label,x,y,rgb}) => ({id,parent,label,x,y,rgb})) };
+}
+
+if (require.main === module) {
+  const port = Number(process.env.AGORA_WATCH_PORT || 18767);
+  const bind = process.env.AGORA_WATCH_BIND || "127.0.0.1";
+  let cached, expires = 0, inFlight;
+  function snapshot() {
+    if (Date.now() < expires) return cached;
+    if (!inFlight) inFlight = execFile(agora, ["service", "snapshot", "--json"], {
+      cwd: path.dirname(agora), timeout: 8000, maxBuffer: 8 * 1024 * 1024
+    }).then(({ stdout }) => {
+      const catalog = JSON.parse(stdout);
+      cached = JSON.stringify(graph(catalog, market => fs.existsSync(path.join(catalog.root, "runtime", market, "plan.md"))));
+      expires = Date.now() + 3000;
+      return cached;
+    }).finally(() => { inFlight = undefined; });
+    return inFlight;
+  }
+  http.createServer(async (req, res) => {
+    if (req.method !== "GET" || req.url !== "/graph") { res.writeHead(404).end(); return; }
+    try {
+      const body = await snapshot();
+      res.writeHead(200, {"Content-Type":"application/json","Cache-Control":"no-store"}).end(body);
+    } catch (error) {
+      console.error("Graph snapshot unavailable:", error.message);
+      res.writeHead(503, {"Cache-Control":"no-store"}).end("Graph unavailable");
+    }
+  }).listen(port, bind, () => console.log("Agora watch feed listening on", bind, port, "/graph"));
+}
+module.exports = { graph };
