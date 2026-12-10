@@ -151,6 +151,10 @@ def vm(d, cfg, endpoint):
             args += ["-c", cfg["sh_command"]]
         # Keep just the one session on a private tmux socket. Operator keys use
         # the inbox, so tmux bindings and the host shell never receive them.
+        browser_args = []
+        if cfg.get("browser"):
+            viewers = d / "participants" / provider / "browsers"
+            browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
         command = [
             cfg["launcher"],
             provider,
@@ -160,7 +164,7 @@ def vm(d, cfg, endpoint):
             str(desk),
             "--rootfs-dir",
             str(stage / "overlay"),
-            *(["--browser-host-access", "viewer", "--browser-log-dir", str(d)] if cfg.get("browser") else []),
+            *browser_args,
             "--thread-inbox",
             endpoint,
             "--thread-token-file",

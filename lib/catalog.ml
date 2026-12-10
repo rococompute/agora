@@ -37,6 +37,11 @@ let browser_access root market participant all stopped =
     try Some (id, json (read (dir/(id^".access.json"))))
     with Sys_error _ | Yojson.Json_error _ -> None) all
 
+let browser_fields root run name =
+  let all,stopped = browsers root run name in
+  ["browsers", `List all; "browserAccess", `Assoc (browser_access root run name all stopped);
+   "stoppedBrowsers", `List stopped]
+
 let threads root =
   let dir = root/"runtime" in
   if not (Sys.file_exists dir) then [] else
@@ -48,7 +53,7 @@ let threads root =
       let pending = List.exists (fun item -> field "state" item = str "pending")
         (Yojson.Safe.Util.to_list (field "landings" cfg)) in
       Some (`Assoc ["hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
-        "participants",`List [`Assoc ["name",agent;"provider",agent]]])
+        "participants",`List [`Assoc (["name",agent;"provider",agent] @ browser_fields root id (string agent))]])
     with Sys_error _ -> None)
 
 let snapshot root disposition =
@@ -63,10 +68,9 @@ let snapshot root disposition =
       let participants=Yojson.Safe.Util.to_list(field "participants" config) |> List.map(fun p->
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
-        let all,stopped=browsers root market name in
         let remote=match Resources.placement root market name with
           | Some j -> Yojson.Safe.Util.member "remoteHost" j | None -> `Null in
-        `Assoc["remoteHost",remote;"name",str name;"provider",field "provider" p;"browsers",`List all;"browserAccess",`Assoc(browser_access root market name all stopped);"stoppedBrowsers",`List stopped;"process",str(Resources.condition receipt)]) in
+        `Assoc (["remoteHost",remote;"name",str name;"provider",field "provider" p;"process",str(Resources.condition receipt)] @ browser_fields root market name)) in
       let builds=Observation.build_paths (Resources.runtime root market) in
       `Assoc(base@["participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])
