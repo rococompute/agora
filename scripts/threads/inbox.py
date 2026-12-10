@@ -10,6 +10,7 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import orchestrate
 import repository
 from plan import line
 from state import landing, locked, save_plan, submit
@@ -22,6 +23,8 @@ class Inbox(ThreadingHTTPServer):
         self.directory = directory
         self.gateway = gateway
         self.session = None
+        self.kept = None  # keep.Kept when the thread keeps its workspace
+        self.backend = None
         # A vmnet gateway may only exist once the first VM boots.
         super().__init__(("", 0), Request)
 
@@ -71,8 +74,9 @@ class Request(BaseHTTPRequestHandler):
             ):
                 return self.reply(403, {"error": "invalid thread token"})
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= 32 * 1024 * 1024:
-                return self.reply(413, {"error": "request exceeds 32 MiB"})
+            # A kept workspace's save carries up to 48 MiB of files as base64.
+            if not 0 <= size <= 80 * 1024 * 1024:
+                return self.reply(413, {"error": "request exceeds 80 MiB"})
             data = json.loads(self.rfile.read(size)) if size else {}
             d = self.server.directory
             route = (self.command, self.path)
@@ -111,6 +115,30 @@ class Request(BaseHTTPRequestHandler):
                     return self.reply(
                         200, {"data": base64.b64encode(merged.stdout).decode()}
                     )
+            if route == ("POST", "/save"):
+                kept = self.server.kept
+                if kept is None:
+                    raise ValueError(
+                        "this thread's workspace isn't kept; land your work instead"
+                    )
+                tree = {
+                    name: (
+                        0o755 if int(f["mode"]) & 0o111 else 0o644,
+                        base64.b64decode(f["data"] or "", validate=True),
+                    )
+                    for name, f in data["files"].items()
+                }
+                conflicts = kept.store(tree)
+                return self.reply(200, {"saved": len(tree), "conflicts": conflicts})
+            if route == ("POST", "/agora"):
+                return self.reply(200, orchestrate.handle(d.name, data))
+            if route in (("POST", "/land"), ("GET", "/checkout")) and not (
+                d / "repo"
+            ).is_dir():
+                raise ValueError(
+                    "this thread has no repository to land in; its workspace is kept "
+                    "instead: run save"
+                )
             if route == ("POST", "/land"):
                 return self.reply(200, submit(d, data))
             with locked(d) as state:

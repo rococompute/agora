@@ -19,6 +19,12 @@ Kykeon VM with a shared plan and CI-checked landings. Create one with
 `./agora thread new --repo DIR --goal FILE --agent codex`, then use
 `./agora thread start ID`. C12 opens its plan and writable agent terminal.
 
+A thread can also keep a host directory as its workspace, surviving VM
+restarts and teardown, and one per agora group can be the **orchestrator**,
+whose guest runs Agora operations from a fixed list. The
+[gizmo](../gizmo) folder is a Pi orchestrator built this way; see
+[THREADS.md](docs/THREADS.md#kept-workspaces-and-the-orchestrator).
+
 Agoras on several machines can join one [group](docs/GROUPS.md) around a
 single coordinator: `./agora group coordinate` and `./agora group serve` on
 one, `./agora group invite` there, and `./agora group join CODE` on each of
@@ -371,6 +377,7 @@ python3 test/maintenance.py --vm     # also kills/restores a real shell VM
 python3 test/continuation.py         # six agent protocols, synthetic network failures
 python3 test/desktop.py              # concurrent ensure, retained catalog, log following
 python3 test/group.py                # three agoras, never two coordinators in a group
+python3 test/gizmo.py                # kept workspace + orchestrator lease, real VMs
 ```
 
 The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,

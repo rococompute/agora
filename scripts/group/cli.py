@@ -7,6 +7,9 @@ single coordinator however its agoras join, leave or restart:
 - an agora that coordinates can't join a group;
 - a coordinator admits no agora that reports a coordinator or members;
 - a member can't start coordinating until it leaves;
+- an agora holding the orchestrator lease (scripts/threads/orchestrate.py)
+  can't join, and a member can't take it, so a group also has at most one
+  orchestrator;
 - joining and starting to coordinate take the same local lock, and the
   coordinator handles one join at a time, recording the member before it
   answers.
@@ -99,6 +102,16 @@ def save(state):
         f.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, STATE)
+
+
+def orchestrator():
+    """The thread holding this agora's orchestrator lease, if it still exists."""
+    try:
+        held = json.loads((DIR / "orchestrator.json").read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+    thread = held.get("thread", "")
+    return thread if (ROOT / "runtime" / thread / "thread.json").is_file() else None
 
 
 def describe_membership(state):
@@ -242,6 +255,9 @@ def admit(request):
     if request.get("role") == "coordinator" or request.get("members"):
         raise Refused(f"{request.get('name', joiner)} runs a coordinator; a group has one coordinator, "
                       f"and this one is {state['name']} (group {c['group']})")
+    if request.get("orchestrator"):
+        raise Refused(f"{request.get('name', joiner)} runs an orchestrator; a group has one, on its "
+                      "coordinator. Tear that thread down before joining")
     if joiner == state["id"]:
         raise Refused("an agora can't join its own group")
     # Already listed: a join whose answer was lost. A fresh invite re-admits it
@@ -374,9 +390,16 @@ def join(args):
             )
         if state["role"] == "member":
             raise Refused(f"already a member of {describe_membership(state)}; leave first: agora group leave")
+        held = orchestrator()
+        if held:
+            raise Refused(
+                f"thread {held} is this agora's orchestrator, and a group has one, on its coordinator. "
+                f"To join, tear it down first (a kept workspace stays): agora thread teardown {held}"
+            )
         try:
             reply = call(address, "/join", {"invite": token, "id": state["id"], "name": state["name"],
-                                            "role": state["role"], "members": 0})
+                                            "role": state["role"], "members": 0,
+                                            "orchestrator": False})
         except OSError as e:
             raise Refused(f"can't reach the coordinator at {address}: {e}")
         state["role"] = "member"
@@ -411,6 +434,7 @@ def leave(args):
 def status(args):
     state = load()
     report = {"id": state["id"], "name": state["name"], "role": state["role"]}
+    report["orchestrator"] = orchestrator()
     if state["role"] == "coordinator":
         c = state["coordinator"]
         report.update(group=c["group"], members=len(c["members"]), listening=serving())
@@ -437,6 +461,8 @@ def status(args):
             line += "; confirmed" if report["confirmed"] else f"; NOT confirmed: {report['problem']}"
     else:
         line += "on its own"
+    if report["orchestrator"]:
+        line += f"; orchestrator: thread {report['orchestrator']}"
     print(line)
 
 

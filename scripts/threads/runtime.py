@@ -18,6 +18,7 @@ import time
 import tty
 from pathlib import Path
 
+import keep
 import repository
 from inbox import Inbox, Keyboard
 from state import atomic, locked
@@ -72,75 +73,74 @@ def serve(d):
     inbox = Inbox(d, gateway)
     os.chdir(d)  # Short relative AF_UNIX names also work under long registry paths.
     keyboard = Keyboard(d, inbox)
-    for server in (inbox, keyboard):
+    servers = [inbox, keyboard]
+    if cfg.get("workspace"):
+        inbox.kept = keep.Kept(cfg["workspace"], d / "PLAN.md", sources=SOURCE.parent)
+        inbox.backend = keep.Backend(inbox.kept, gateway)
+        servers.append(inbox.backend)
+    for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         stop_vm(d)
         # CI belongs to this supervisor. Reconcile refs after an interrupted write.
         with locked(d) as state:
-            pending = set()
-            for item in state["landings"]:
-                if item["state"] == "ci":
-                    item.update(state="failed", output="CI interrupted; submit again")
-                elif item["state"] == "pending":
-                    pending.add(f"refs/heads/land/{item['id']}")
-            refs = repository.git(
-                d / "repo", "for-each-ref", "--format=%(refname)", "refs/heads/land/"
-            ).decode()
-            for ref in set(refs.splitlines()) - pending:
-                repository.git(d / "repo", "update-ref", "-d", ref)
+            if (d / "repo").is_dir():
+                pending = set()
+                for item in state["landings"]:
+                    if item["state"] == "ci":
+                        item.update(state="failed", output="CI interrupted; submit again")
+                    elif item["state"] == "pending":
+                        pending.add(f"refs/heads/land/{item['id']}")
+                refs = repository.git(
+                    d / "repo", "for-each-ref", "--format=%(refname)", "refs/heads/land/"
+                ).decode()
+                for ref in set(refs.splitlines()) - pending:
+                    repository.git(d / "repo", "update-ref", "-d", ref)
         while json.loads((d / "thread.json").read_text())["state"] == "running":
             atomic(d / "token", inbox.new_session() + "\n")
-            vm(d, cfg, gateway + ":" + str(inbox.server_port))
+            vm(d, cfg, gateway + ":" + str(inbox.server_port), inbox)
             for _ in range(12):
                 if json.loads((d / "thread.json").read_text())["state"] != "running":
                     break
                 time.sleep(0.25)
     finally:
         stop_vm(d)
-        for server in (keyboard, inbox):
+        for server in reversed(servers):
             server.shutdown()
             server.server_close()
         (d / "keyboard.sock").unlink(missing_ok=True)
 
 
-def vm(d, cfg, endpoint):
+def vm(d, cfg, endpoint, inbox=None):
     log = d / "console.log"
     if log.exists():
         log.replace(d / "durable-previous.log")
+    kept = getattr(inbox, "kept", None)
     with tempfile.TemporaryDirectory(dir=d) as tmp:
         stage = Path(tmp)
         desk = stage / "work"
         desk.mkdir()
-        with locked(d) as state:
-            head = repository.head(d / "repo")
-            # Restore the latest stack whose ancestors still await review.
-            from state import pending_base
-
-            base = next(
-                (
-                    v["commit"]
-                    for v in reversed(state["landings"])
-                    if v["state"] == "pending" and pending_base(state, v["base"], head)
-                ),
-                head,
-            )
-            files = repository.snapshot(d / "repo", base)
-            text = (d / "PLAN.md").read_text()
-        repository.materialize(files, desk)
         cache = stage / "overlay/home/agent/.thread"
         cache.mkdir(parents=True)
-        (cache / "checkout").write_text(json.dumps({"base": base, "files": files}))
-        (cache / "plan").write_text(text)
-        (desk / "PLAN.md").write_text(text)
-        shutil.copy(d / "GOAL.md", desk)
-        shutil.copy(SOURCE / "prompts/thread.md", desk / "INSTRUCTIONS.md")
+        if kept:
+            text = (d / "PLAN.md").read_text()
+            (cache / "plan").write_text(text)
+            workspace = [
+                "--workspace-backend",
+                cfg["gateway"] + ":" + str(inbox.backend.server_address[1]),
+                "--workspace-token",
+                inbox.backend.new_session(),
+            ]
+        else:
+            workspace = ["--workspace-dir", str(desk)]
+            stage_repository(d, desk, cache)
         provider = cfg["agent"]
         args = {
             "claude": ["--dangerously-skip-permissions"],
             "codex": ["--dangerously-bypass-approvals-and-sandbox"],
             "grok": [],
             "muse": ["--yolo"],
+            "pi": [],
             "sh": [],
         }[provider]
         if provider != "sh":
@@ -149,89 +149,146 @@ def vm(d, cfg, endpoint):
             ]
         elif cfg.get("sh_command"):
             args += ["-c", cfg["sh_command"]]
-        # Keep just the one session on a private tmux socket. Operator keys use
-        # the inbox, so tmux bindings and the host shell never receive them.
-        browser_args = []
-        if cfg.get("browser"):
-            viewers = d / "participants" / provider / "browsers"
-            browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
-        command = [
-            cfg["launcher"],
-            provider,
-            "--run-dir",
-            tmp,
-            "--workspace-dir",
-            str(desk),
-            "--rootfs-dir",
-            str(stage / "overlay"),
-            *browser_args,
-            "--thread-inbox",
-            endpoint,
-            "--thread-token-file",
-            str(d / "token"),
-            "--logs",
-            "warning",
-            "--",
-            *args,
-        ]
-        # A single sh agent without a script uses the thread's interactive guest shell.
-        atomic(stage / "terminal.json", json.dumps(command))
-        bridge = [
-            sys.executable,
-            str(Path(__file__).resolve()),
-            str(d),
-            str(stage / "terminal.json"),
-        ]
-        tmux(
-            d,
-            "new-session",
-            "-d",
-            "-s",
-            "agent",
-            "-x",
-            "100",
-            "-y",
-            "32",
-            "exec " + shlex.join(bridge),
-            ";",
-            "set",
-            "status",
-            "off",
-            ";",
-            "set",
-            "prefix",
-            "None",
-            ";",
-            "set",
-            "prefix2",
-            "None",
-            ";",
-            "unbind-key",
-            "-a",
-            "-T",
-            "root",
-            ";",
-            "bind-key",
-            "-n",
-            "C-]",
-            "detach-client",
-            ";",
-            "set-window-option",
-            "remain-on-exit",
-            "on",
-            ";",
-            "pipe-pane",
-            "-t",
-            "agent",
-            "cat >>" + shlex.quote(str(log)),
-            check=True,
+        env = dict(cfg.get("env") or {})
+        if kept and provider == "pi":
+            # The kept directory is Pi's home: MEMORY.md, skills/, prompts/, sessions/.
+            env["KYKEON_PI_HOME"] = "/home/agent/work"
+        launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint, inbox)
+
+
+def stage_repository(d, desk, cache):
+    with locked(d) as state:
+        head = repository.head(d / "repo")
+        # Restore the latest stack whose ancestors still await review.
+        from state import pending_base
+
+        base = next(
+            (
+                v["commit"]
+                for v in reversed(state["landings"])
+                if v["state"] == "pending" and pending_base(state, v["base"], head)
+            ),
+            head,
         )
-        while json.loads((d / "thread.json").read_text())["state"] == "running":
-            r = tmux(d, "display-message", "-p", "-t", "agent", "#{pane_dead}")
-            if r.returncode or r.stdout.strip() != b"0":
-                break
-            time.sleep(0.3)
-        stop_vm(d)
+        files = repository.snapshot(d / "repo", base)
+        text = (d / "PLAN.md").read_text()
+    repository.materialize(files, desk)
+    (cache / "checkout").write_text(json.dumps({"base": base, "files": files}))
+    (cache / "plan").write_text(text)
+    (desk / "PLAN.md").write_text(text)
+    shutil.copy(d / "GOAL.md", desk)
+    shutil.copy(SOURCE / "prompts/thread.md", desk / "INSTRUCTIONS.md")
+
+
+def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint, inbox):
+    # Keep just the one session on a private tmux socket. Operator keys use
+    # the inbox, so tmux bindings and the host shell never receive them.
+    browser_args = []
+    if cfg.get("browser"):
+        viewers = d / "participants" / provider / "browsers"
+        browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
+    command = [
+        *(["env", *(f"{k}={v}" for k, v in sorted(env.items()))] if env else []),
+        cfg["launcher"],
+        provider,
+        "--run-dir",
+        tmp,
+        *workspace,
+        "--rootfs-dir",
+        str(stage / "overlay"),
+        *browser_args,
+        "--thread-inbox",
+        endpoint,
+        "--thread-token-file",
+        str(d / "token"),
+        "--logs",
+        "warning",
+        "--",
+        *args,
+    ]
+    # A single sh agent without a script uses the thread's interactive guest shell.
+    atomic(stage / "terminal.json", json.dumps(command))
+    bridge = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        str(d),
+        str(stage / "terminal.json"),
+    ]
+    tmux(
+        d,
+        "new-session",
+        "-d",
+        "-s",
+        "agent",
+        "-x",
+        "100",
+        "-y",
+        "32",
+        "exec " + shlex.join(bridge),
+        ";",
+        "set",
+        "status",
+        "off",
+        ";",
+        "set",
+        "prefix",
+        "None",
+        ";",
+        "set",
+        "prefix2",
+        "None",
+        ";",
+        "unbind-key",
+        "-a",
+        "-T",
+        "root",
+        ";",
+        "bind-key",
+        "-n",
+        "C-]",
+        "detach-client",
+        ";",
+        "set-window-option",
+        "remain-on-exit",
+        "on",
+        ";",
+        "pipe-pane",
+        "-t",
+        "agent",
+        "cat >>" + shlex.quote(str(log)),
+        check=True,
+    )
+
+    def alive():
+        r = tmux(d, "display-message", "-p", "-t", "agent", "#{pane_dead}")
+        return r.returncode == 0 and r.stdout.strip() == b"0"
+
+    while json.loads((d / "thread.json").read_text())["state"] == "running":
+        if not alive():
+            break
+        time.sleep(0.3)
+    if getattr(inbox, "kept", None) and alive():
+        quit_agent(inbox, alive, provider)
+    stop_vm(d)
+
+
+def quit_agent(inbox, alive, provider, seconds=45):
+    """Let a kept workspace's agent exit, so the guest checkpoints its files.
+
+    Killing the VM would lose everything since the last save. Ctrl-C twice
+    quits Pi and the other CLIs; the model-free shell takes exit."""
+    session = inbox.session
+    if not session:
+        return
+    for keys in [b"exit\r"] if provider == "sh" else [b"\x03", b"\x03"]:
+        try:
+            session[1].put(keys, timeout=1)
+        except Exception:
+            pass
+        time.sleep(0.2)  # Pi exits on a second Ctrl-C within its short window.
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and alive():
+        time.sleep(0.3)
 
 
 def attach(d, writable):

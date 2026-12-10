@@ -52,6 +52,15 @@ On each machine that joins:
    refused while members remain, so members are never left pointing at a
    coordinator that stopped being one.
 
+6. **One orchestrator.** A thread made with `--orchestrator` (see
+   [THREADS.md](THREADS.md#kept-workspaces-and-the-orchestrator)) takes
+   this agora's orchestrator lease, `AGORA_HOME/group/orchestrator.json`,
+   under the group lock. A member is refused the lease, and an agora
+   holding it is refused a join (its request also reports it, and the
+   coordinator refuses that too). With one coordinator per group, a group
+   has at most one orchestrator: on its coordinator or on an agora on its
+   own. Tearing the thread down frees the lease; `group status` shows it.
+
 Two agoras that are not in the same group may each coordinate their own
 group. The rules stop two coordinators from ending up in one group, not
 from existing apart.
@@ -92,12 +101,14 @@ level is the same as Pooled Solo5 compute's runners.
 - The coordinator's listener runs in the foreground; the maintenance
   service doesn't yet keep it running.
 - C12 doesn't show groups.
-- The single orchestrator lease that this makes possible.
+- The orchestrator drives only its own agora; it can't yet place threads or
+  markets on members.
 
 ## Verification
 
 ```sh
 python3 test/group.py
+python3 test/gizmo.py        # the orchestrator lease, with real VMs
 ```
 
 It drives three agoras through the real CLI, each with its own
