@@ -226,7 +226,12 @@ agora ls                      # threads listed with markets, marked as threads
   `PLAN.md` and continues. The dead session's screen is kept in
   `durable-previous.log`.
 - **Finishing.** When the agent believes the goal is met, it runs
-  `thread done "summary"`. The thread stops its VM and keeps the repository,
+  `thread done "summary"`. Codex, Claude Code, Grok and Muse thread sessions
+  get one reminder when they try to end a turn: read the saved plan, check off
+  completed items with `plan done N`, and finish the thread if the goal is met.
+  An agent that needs operator input can report the blocker and end its turn
+  with the thread still open. The shell agent has no turn-end hook.
+  Finishing the thread stops its VM and keeps the repository,
   plan and history. The Markdown heading changes to `# Done` on completion and
   returns to `# Plan` when the thread starts again. With self-merge off, pending landings stay pending until
   the operator handles them. `thread start` on a finished thread starts a new
