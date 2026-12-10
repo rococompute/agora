@@ -65,21 +65,53 @@ class ThreadState(unittest.TestCase):
             current["state"] = "running"
         self.assertEqual(self.path.read_text(), original)
 
-    def test_scoped_token_and_routes(self):
+    def start_inbox(self):
         server = inbox.Inbox(self.directory)
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         (self.directory / "thread.json").write_text(json.dumps(self.state))
 
-        def get(path, token):
+        def request(path, token, method="GET", body=None):
             c = http.client.HTTPConnection("127.0.0.1", server.server_port)
-            c.request("GET", path, headers={"Authorization": "Bearer " + token})
+            c.request(method, path, body=json.dumps(body) if body is not None else None, headers={"Authorization": "Bearer " + token})
             response = c.getresponse()
             result = response.status, json.loads(response.read())
             c.close()
             return result
 
+        return server, request
+
+    def test_done_requires_all_saved_items_checked(self):
+        self.state["state"] = "running"
+        self.update(["add", "inspect"])
+        self.update(["add", "verify"])
+        self.update(["note", "1", "found a typo"])
+        server, request = self.start_inbox()
+        token = server.new_session()
+        status_path = self.directory / "thread.json"
+
+        def finish():
+            return request("/done", token, "POST", {"summary": "checked"})
+
+        before = self.path.read_text()
+        status, error = finish()
+        self.assertEqual(status, 409)
+        self.assertIn("Unchecked plan items: 1, 2", error["error"])
+        self.assertEqual(json.loads(status_path.read_text()), self.state)
+        self.assertEqual(self.path.read_text(), before)
+        self.update(["done", "1"])
+        self.assertIn("Unchecked plan items: 2.", finish()[1]["error"])
+        self.update(["done", "2"])
+        self.assertEqual(finish(), (200, {"summary": "checked"}))
+        self.assertEqual(json.loads(status_path.read_text())["state"], "finished")
+        finished = self.path.read_text()
+        self.assertTrue(finished.startswith("# Done\n"))
+        self.assertEqual(request("/plan", token, "PUT", {"base": finished, "args": ["undo", "1"]})[0], 409)
+        self.assertEqual(self.path.read_text(), finished)
+
+    def test_scoped_token_and_routes(self):
+        server, get = self.start_inbox()
         first = server.new_session()
         self.assertEqual(get("/plan", first), (200, {"plan": self.start}))
         second = server.new_session()

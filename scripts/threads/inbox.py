@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repository
-from plan import line
+from plan import line, parse
 from state import landing, locked, save_plan, submit
 
 
@@ -117,6 +117,8 @@ class Request(BaseHTTPRequestHandler):
                 if route == ("GET", "/plan"):
                     result = {"plan": (d / "PLAN.md").read_text()}
                 elif route == ("PUT", "/plan"):
+                    if state.get("state") == "finished":
+                        raise ValueError("thread already finished")
                     if (
                         "observed" in data
                         and data["observed"] != (d / "PLAN.md").read_text()
@@ -140,6 +142,13 @@ class Request(BaseHTTPRequestHandler):
                 ):
                     result = landing(state, int(self.path.split("/")[-1]))
                 elif route == ("POST", "/done"):
+                    _, items = parse((d / "PLAN.md").read_text())
+                    unchecked = [str(n) for n, (mark, _, _) in items.items() if mark == " "]
+                    if unchecked:
+                        raise ValueError(
+                            "Unchecked plan items: " + ", ".join(unchecked)
+                            + ". Run plan done N for each completed item, then retry thread done."
+                        )
                     state.update(state="finished", summary=line(data["summary"]))
                     result = {"summary": state["summary"]}
                 else:
