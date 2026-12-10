@@ -70,14 +70,17 @@ def main(tmp):
 
     def land(number, state):
         keys(f'land --title "Change {number}" "checked"')
+        wait_log(f"land/{number} ci")
         until(
             f"land/{number} {state}",
             lambda: (
                 len(status()["landings"]) >= number
                 and status()["landings"][number - 1]["state"] == state
             ),
+            seconds=300,
         )
-        wait_log(f"land/{number} {state}")
+        keys(f"land --status {number}")
+        wait_log(f"{number} {state} ")
 
     repo = tmp / "seed"
     run("git", "init", "-q", repo)
@@ -136,7 +139,14 @@ def main(tmp):
         until("guest plan update", lambda: "1. Implement" in cli("plan", thread))
         keys("echo first > feature")
         keys('land --title "First" "checked"')
-        wait_log("land/1 pending")
+        wait_log("land/1 ci")
+        until(
+            "land/1 pending",
+            lambda: status()["landings"][0]["state"] == "pending",
+            seconds=300,
+        )
+        keys("land --status 1")
+        wait_log("1 pending ")
         assert "first" in json.loads(cli("pending", thread, "--json"))[0]["diff"]
         cli("set", thread, "--self-merge", "on")
         assert len(json.loads(cli("pending", thread, "--json"))) == 1

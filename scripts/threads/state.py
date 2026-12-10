@@ -6,6 +6,7 @@ import selectors
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -197,7 +198,39 @@ def run_ci(launcher, work, run_dir, command):
     return code == 0 and "[application] agent exited with status 0" in output, output
 
 
-def submit(directory, request):
+def complete_landing(directory, number, commit, base, passed, output):
+    gitdir = directory / "repo"
+    with locked(directory) as state:
+        item = landing(state, number)
+        item["output"] = output
+        if not passed:
+            item["state"] = "failed"
+            repo.git(gitdir, "update-ref", "-d", f"refs/heads/land/{number}", commit)
+        else:
+            item["state"] = "pending"
+            if state["self_merge"] and repo.head(gitdir) == base:
+                decide(directory, state, item, "merge")
+        return dict(item)
+
+
+def run_landing_ci(directory, number, commit, base, config):
+    passed, output = False, ""
+    gitdir = directory / "repo"
+    try:
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            repo.materialize(repo.snapshot(gitdir, commit), work)
+            if config["ci"]:
+                passed, output = run_ci(config["launcher"], work, tmp, config["ci"])
+            else:
+                passed = True
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        output = str(exc)
+    return complete_landing(directory, number, commit, base, passed, output)
+
+
+def submit(directory, request, schedule=None):
     gitdir = directory / "repo"
     with locked(directory) as state:
         base = request["base"]
@@ -212,7 +245,7 @@ def submit(directory, request):
         note = plan.line(request["note"])
         commit = repo.commit_changes(gitdir, base, request["changes"], title, note)
         number = len(state["landings"]) + 1
-        item = {
+        recorded = {
             "id": number,
             "base": base,
             "commit": commit,
@@ -220,29 +253,20 @@ def submit(directory, request):
             "note": note,
             "state": "ci",
         }
-        state["landings"].append(item)
+        state["landings"].append(recorded)
         config = dict(state)
         repo.git(gitdir, "update-ref", f"refs/heads/land/{number}", commit)
-    passed, output = False, ""
-    try:
-        with tempfile.TemporaryDirectory(dir=directory) as tmp:
-            work = Path(tmp) / "work"
-            work.mkdir()
-            repo.materialize(repo.snapshot(gitdir, commit), work)
-            if config["ci"]:
-                passed, output = run_ci(config["launcher"], work, tmp, config["ci"])
-            else:
-                passed = True
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
-        output = str(exc)
-    with locked(directory) as state:
-        item = landing(state, number)
-        item["output"] = output
-        if not passed:
-            item["state"] = "failed"
-            repo.git(gitdir, "update-ref", "-d", f"refs/heads/land/{number}", commit)
+    # CI can take minutes. Return the recorded landing and let the agent read
+    # the finished state with land --status.
+    if config["ci"]:
+        worker = threading.Thread(
+            target=run_landing_ci,
+            args=(directory, number, commit, base, config),
+            name=f"land-{number}",
+        )
+        if schedule is None:
+            worker.start()
         else:
-            item["state"] = "pending"
-            if state["self_merge"] and repo.head(gitdir) == base:
-                decide(directory, state, item, "merge")
-        return dict(item)
+            schedule(worker)
+        return dict(recorded)
+    return run_landing_ci(directory, number, commit, base, config)

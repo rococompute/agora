@@ -1,7 +1,9 @@
 """Fast tests for the thread inbox plan and operator/guest boundary."""
 
+import base64
 import http.client
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -73,8 +75,8 @@ class ThreadState(unittest.TestCase):
         self.addCleanup(server.shutdown)
         (self.directory / "thread.json").write_text(json.dumps(self.state))
 
-        def request(path, token, method="GET", body=None):
-            c = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        def request(path, token, method="GET", body=None, timeout=None):
+            c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=timeout)
             c.request(method, path, body=json.dumps(body) if body is not None else None, headers={"Authorization": "Bearer " + token})
             response = c.getresponse()
             result = response.status, json.loads(response.read())
@@ -110,6 +112,105 @@ class ThreadState(unittest.TestCase):
         self.assertTrue(finished.startswith("# Done\n"))
         self.assertEqual(request("/plan", token, "PUT", {"base": finished, "args": ["undo", "1"]})[0], 409)
         self.assertEqual(self.path.read_text(), finished)
+
+    def seed_repo(self):
+        repo = self.directory / "repo"
+        subprocess.run(["git", "init", "-q", "--initial-branch=main", repo], check=True)
+        (repo / "keep").write_text("seed\n")
+        subprocess.run(["git", "-C", repo, "add", "keep"], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                repo,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@localhost",
+                "commit",
+                "-qm",
+                "seed",
+            ],
+            check=True,
+        )
+        return subprocess.check_output(
+            ["git", "-C", repo, "rev-parse", "HEAD"], text=True
+        ).strip()
+
+    def land_body(self, base):
+        return {
+            "base": base,
+            "changes": {
+                "note": {
+                    "mode": 0o100644,
+                    "data": base64.b64encode(b"note\n").decode(),
+                }
+            },
+            "title": "Add note",
+            "note": "checked",
+        }
+
+    def test_land_without_ci_finishes_in_the_response(self):
+        base = self.seed_repo()
+        self.state = {
+            "state": "running",
+            "self_merge": False,
+            "next_item": 1,
+            "landings": [],
+            "ci": "",
+            "launcher": "unused",
+        }
+        server, request = self.start_inbox()
+        token = server.new_session()
+        status, payload = request("/land", token, "POST", self.land_body(base))
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["state"], "pending")
+        self.assertEqual(payload["id"], 1)
+
+    def test_land_returns_before_ci_finishes(self):
+        base = self.seed_repo()
+        self.state = {
+            "state": "running",
+            "self_merge": False,
+            "next_item": 1,
+            "landings": [],
+            "ci": "sleep 30",
+            "launcher": "unused",
+        }
+        release = threading.Event()
+        entered = threading.Event()
+
+        def blocked(*_args):
+            entered.set()
+            release.wait()
+            return True, "checked"
+
+        original = state.run_ci
+        state.run_ci = blocked
+        self.addCleanup(lambda: setattr(state, "run_ci", original))
+        server, request = self.start_inbox()
+        self.addCleanup(release.set)
+        token = server.new_session()
+        started = time.monotonic()
+        status, payload = request("/land", token, "POST", self.land_body(base), timeout=2)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["state"], "ci")
+        self.assertEqual(payload["id"], 1)
+        self.assertTrue(entered.wait(2))
+        status, error = request("/land", token, "POST", self.land_body(base), timeout=2)
+        self.assertEqual(status, 409)
+        self.assertIn("land/1", error["error"])
+        release.set()
+        deadline = time.monotonic() + 2
+        recorded = {}
+        while time.monotonic() < deadline:
+            recorded = json.loads((self.directory / "thread.json").read_text())
+            if recorded["landings"][0]["state"] == "pending":
+                break
+            time.sleep(0.05)
+        self.assertEqual(recorded["landings"][0]["state"], "pending")
+        self.assertEqual(recorded["landings"][0]["output"], "checked")
 
     def test_keyboard_poll_returns_promptly(self):
         server, _ = self.start_inbox()

@@ -148,16 +148,19 @@ land --title "Add the --dry-run flag" "what changed and how it was checked"
 1. Rejects the diff if its base is no longer the repository's head, with a
    message telling the agent to run `land --refresh` (fetch the new head and
    rebase its edits) and try again.
-2. Applies the diff to a branch `land/N` and runs `--ci` in a CI guest, as
-   markets do now.
-3. If CI fails, reports the output back to the agent, and the branch is
+2. Applies the diff to a branch `land/N` and records the landing. With
+   `--ci`, `land` returns `land/N ci` and the host then runs that command in
+   a CI guest. The agent reads the result with `land --status N` and does not
+   land again while that landing is still `ci`. Without `--ci`, the same
+   command returns the finished state.
+3. If CI fails, `land --status N` reports the output, and the branch is
    dropped.
-4. If CI passes:
-   - with self-merge **on**, fast-forwards `main` to the branch and tells the
-     agent the commit;
-   - with self-merge **off**, keeps the branch as a pending landing and tells
-     the agent it is waiting for the operator. The agent can keep working on
-     other plan items, stacked on its own pending work or not.
+4. If CI passes, `land --status N` reports:
+   - with self-merge **on**, that the host fast-forwarded `main` to the
+     branch, and the commit;
+   - with self-merge **off**, that the branch is a pending landing waiting
+     for the operator. The agent can keep working on other plan items,
+     stacked on its own pending work or not.
 
 The operator handles pending landings:
 
@@ -202,9 +205,9 @@ answers:
 
 - `GET /plan`, `PUT /plan`: fetch and push the plan;
 - `GET /checkout`: the repository at head, for `land --refresh`;
-- `POST /land`: a diff, a title and a note;
-- `GET /land/N`: a landing's state (CI running, failed, merged, pending,
-  rejected).
+- `POST /land`: a diff, a title and a note. The response is the recorded
+  landing. With `--ci` its state is `ci` until the check finishes;
+- `GET /land/N`: a landing's state (`ci`, failed, merged, pending, rejected).
 
 The guest side is one `thread` command in Kykeon's image, next to
 `pantheon-inbox`, with `plan` and `land` as its subcommands (or as short

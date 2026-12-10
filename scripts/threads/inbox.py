@@ -27,8 +27,18 @@ class Inbox(ThreadingHTTPServer):
         self.directory = directory
         self.gateway = gateway
         self.session = None
+        self.ci_threads = []
         # A vmnet gateway may only exist once the first VM boots.
         super().__init__(("", 0), Request)
+
+    def schedule_ci(self, thread):
+        self.ci_threads.append(thread)
+        thread.start()
+
+    def server_close(self):
+        super().server_close()
+        for thread in list(self.ci_threads):
+            thread.join()
 
     def verify_request(self, connection, client_address):
         # The gateway can appear after bind when the first VM boots. Expose the
@@ -117,7 +127,7 @@ class Request(BaseHTTPRequestHandler):
                         200, {"data": base64.b64encode(merged.stdout).decode()}
                     )
             if route == ("POST", "/land"):
-                return self.reply(200, submit(d, data))
+                return self.reply(200, submit(d, data, self.server.schedule_ci))
             with locked(d) as state:
                 if route == ("GET", "/plan"):
                     result = {"plan": (d / "PLAN.md").read_text()}
