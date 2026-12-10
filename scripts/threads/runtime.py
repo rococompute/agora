@@ -160,6 +160,7 @@ def vm(d, cfg, endpoint):
             str(desk),
             "--rootfs-dir",
             str(stage / "overlay"),
+            *(["--browser-host-access", "viewer", "--browser-log-dir", str(d)] if cfg.get("browser") else []),
             "--thread-inbox",
             endpoint,
             "--thread-token-file",

@@ -64,6 +64,7 @@ def new(args):
             "id": name,
             "kind": "thread",
             "agent": args.agent,
+            "browser": args.browser,
             "state": "stopped",
             "self_merge": args.self_merge == "on",
             "operator_edits": args.operator_edits == "on",
@@ -128,6 +129,7 @@ def cli():
     p.add_argument(
         "--agent", required=True, choices=["claude", "codex", "muse", "grok", "sh"]
     )
+    p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
     p.add_argument("--self-merge", choices=["on", "off"], default="on")
