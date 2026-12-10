@@ -209,9 +209,12 @@ answers:
   landing. With `--ci` its state is `ci` until the check finishes;
 - `GET /land/N`: a landing's state (`ci`, failed, merged, pending, rejected).
 
+- `POST /save`: a kept workspace's files (below);
+- `POST /agora`: an orchestrator's request (below).
+
 The guest side is one `thread` command in Kykeon's image, next to
-`pantheon-inbox`, with `plan` and `land` as its subcommands (or as short
-aliases).
+`pantheon-inbox`, with `plan`, `land`, `save` and `agora` as its
+subcommands (or as short aliases).
 
 ## Lifecycle
 
@@ -241,6 +244,56 @@ agora ls                      # threads listed with markets, marked as threads
   session with the same plan, for follow-up work.
 - **No turn budget.** As with standing markets, a thread runs until it says
   it is done or the operator stops it.
+
+## Kept workspaces and the orchestrator
+
+An ordinary thread's workspace is a copy of its repository that lasts one
+VM: only landed work survives. Two options make a thread that keeps its own
+files and runs Agora. [gizmo](../../gizmo) is one.
+
+```sh
+agora thread new --id gizmo --agent pi --workspace ~/rococompute/gizmo \
+  --orchestrator [--browser] [--pi-provider chatgpt] [--pi-model MODEL]
+```
+
+**`--workspace DIR`** keeps DIR as the workspace
+([scripts/threads/keep.py](../scripts/threads/keep.py)). The supervisor
+serves it as a Kykeon workspace backend: the guest boots with DIR's files and
+writes them back when it exits (stopping the thread asks the agent to quit
+first: Ctrl-C twice, or `exit` for `sh`) and whenever it runs `save`. DIR is
+outside `runtime/ID`, so a VM restart, `thread stop` and `thread teardown`
+(closing the thread in C12) never remove it; `thread new` with the same DIR
+brings the agent back with everything it kept. `--repo` and `--goal` become
+optional: GOAL.md and INSTRUCTIONS.md are DIR's own, the plan is seeded from
+DIR's PLAN.md and copied back there, and there is no governed repository, so
+`land` is refused. With `--agent pi`, DIR is also Pi's home
+(`KYKEON_PI_HOME`): MEMORY.md, skills/, prompts/ and sessions/.
+
+- DIR's `.git` and `.jj` stay on the host.
+- `rococompute/` in DIR is rebuilt at each boot from the committed Markdown
+  of each checkout beside Agora, and never written back.
+- If the operator changed a file on the host that the guest also changed,
+  the operator's copy stays and the guest's goes to `.conflicts/PATH`.
+- One thread per DIR. The guest workspace limits apply (4096 files, 8 MiB
+  each, 48 MiB total).
+- The guest also reaches the backend's port on the gateway.
+
+**`--orchestrator`** (needs `--workspace`) gives the guest an `agora`
+command ([scripts/threads/orchestrate.py](../scripts/threads/orchestrate.py)).
+It posts argv to the inbox, and the host runs the matching operation from a
+fixed list with its own `./agora`, never a shell: read state (`ls`,
+`status`, `snapshot`, `group status|members`, any thread's `plan` and
+`pending`), read committed sources (`source repos|ls|cat|log`), create
+threads and markets (`--repo` names a checkout beside Agora, or `./DIR` in
+the guest, sent as a new repository's first commit; `--goal` is a guest
+file), and start, stop, tear down, merge, reject or `set --self-merge` only
+the runs it created. It can't operate on itself, pass `--workspace` or
+`--orchestrator`, or change groups. `agora help` in the guest prints the
+list. Every command the new runs execute still runs in their own guests.
+
+The thread holds the agora's orchestrator lease from `thread new` until
+teardown, so there is one per agora, and none on a group member
+([GROUPS.md](GROUPS.md)).
 
 ## C12
 

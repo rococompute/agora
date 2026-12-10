@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import orchestrate
 import plan
 import repository
 import runtime
@@ -34,32 +35,71 @@ def lifecycle():
         yield
 
 
+def kept_workspace(path):
+    """A directory the thread keeps across VMs and teardown (keep.py)."""
+    work = path.resolve(strict=True)
+    if not work.is_dir():
+        raise ValueError(f"--workspace {path} is not a directory")
+    if work == ROOT or ROOT in work.parents or work in ROOT.parents:
+        raise ValueError("--workspace must be outside AGORA_HOME, which teardown cleans")
+    for _, other in all_threads():
+        if other.get("workspace") == str(work):
+            raise ValueError(
+                f"thread {other['id']} already keeps {work}; tear it down first "
+                f"(the directory stays): agora thread teardown {other['id']}"
+            )
+    return work
+
+
 def new(args):
-    goal = args.goal.read_text().strip()
+    work = kept_workspace(args.workspace) if args.workspace else None
+    if args.goal is None and work is None:
+        raise ValueError("--goal FILE is required (or --workspace DIR with a GOAL.md)")
+    if args.orchestrator and work is None:
+        raise ValueError("--orchestrator needs --workspace: the orchestrator's memory must outlive its VM")
+    if args.repo is None and work is None:
+        raise ValueError("--repo DIR is required unless the thread keeps a --workspace")
+    goal_file = args.goal or work / "GOAL.md"
+    goal = goal_file.read_text().strip()
     if not goal:
-        raise ValueError("empty goal")
+        raise ValueError(f"empty goal in {goal_file}")
+    if args.agent != "pi" and (args.pi_provider or args.pi_model):
+        raise ValueError("--pi-provider and --pi-model are for --agent pi")
     name = args.id or "thread-" + secrets.token_hex(5)
     dest = directory(name, existing=False)
     RUNS.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=RUNS, prefix=".new-thread-"))
     try:
-        seed = args.repo.resolve(strict=True)
-        subprocess.run(
-            ["git", "init", "--bare", "-q", "--initial-branch=main", tmp / "repo"],
-            check=True,
-        )
-        repository.git(
-            tmp / "repo",
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--",
-            str(seed),
-            "HEAD:refs/heads/main",
-        )
-        repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
+        if args.repo is not None:
+            seed = args.repo.resolve(strict=True)
+            subprocess.run(
+                ["git", "init", "--bare", "-q", "--initial-branch=main", tmp / "repo"],
+                check=True,
+            )
+            repository.git(
+                tmp / "repo",
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--",
+                str(seed),
+                "HEAD:refs/heads/main",
+            )
+            repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
         atomic(tmp / "GOAL.md", goal + "\n")
-        atomic(tmp / "PLAN.md", plan.render(" ".join(goal.split()), {}))
+        kept_plan = work / "PLAN.md" if work else None
+        if kept_plan and kept_plan.is_file():
+            plan.parse(kept_plan.read_text())  # refuse a plan the command can't edit
+            atomic(tmp / "PLAN.md", kept_plan.read_text())
+        else:
+            atomic(tmp / "PLAN.md", plan.render(" ".join(goal.split()), {}))
+        env = {}
+        if args.agent == "pi":
+            env["KYKEON_PI_PROVIDER"] = args.pi_provider or os.environ.get(
+                "KYKEON_PI_PROVIDER", "chatgpt"
+            )
+            if args.pi_model or os.environ.get("KYKEON_PI_MODEL"):
+                env["KYKEON_PI_MODEL"] = args.pi_model or os.environ["KYKEON_PI_MODEL"]
         cfg = {
             "id": name,
             "kind": "thread",
@@ -72,6 +112,10 @@ def new(args):
             "landings": [],
             "ci": args.ci,
             "sh_command": args.sh_command,
+            "repository": args.repo is not None,
+            "workspace": str(work) if work else None,
+            "orchestrator": bool(args.orchestrator),
+            "env": env,
             "gateway": os.environ.get("KYKEON_GATEWAY", "192.168.105.1"),
             "launcher": str(
                 Path(
@@ -87,6 +131,12 @@ def new(args):
     finally:
         if tmp.exists():
             shutil.rmtree(tmp)
+    if args.orchestrator:
+        try:
+            orchestrate.claim(name)
+        except ValueError:
+            shutil.rmtree(dest)
+            raise
     print(name)
 
 
@@ -124,11 +174,23 @@ def cli():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new")
     p.add_argument("--id")
-    p.add_argument("--repo", required=True, type=Path)
-    p.add_argument("--goal", required=True, type=Path)
+    p.add_argument("--repo", type=Path, help="seed of the governed repository")
+    p.add_argument("--goal", type=Path, help="default with --workspace: its GOAL.md")
     p.add_argument(
-        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "sh"]
+        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "sh"]
     )
+    p.add_argument(
+        "--workspace",
+        type=Path,
+        help="keep this directory as the workspace: it outlives VMs and teardown",
+    )
+    p.add_argument(
+        "--orchestrator",
+        action="store_true",
+        help="let the guest run agora (one per group; needs --workspace)",
+    )
+    p.add_argument("--pi-provider", help="Pi's model route (default chatgpt)")
+    p.add_argument("--pi-model", help="Pi's model")
     p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
@@ -266,6 +328,12 @@ def operate(args):
     if args.cmd in ("stop", "teardown"):
         wait_stopped(d)
         if args.cmd == "teardown":
+            cfg = json.loads((d / "thread.json").read_text())
+            if cfg.get("workspace") and Path(cfg["workspace"]).is_dir():
+                # The plan is part of what a kept workspace keeps.
+                shutil.copyfile(d / "PLAN.md", Path(cfg["workspace"]) / "PLAN.md")
+            if cfg.get("orchestrator"):
+                orchestrate.release(d.name)
             shutil.rmtree(d)
 
 
