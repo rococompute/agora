@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -109,6 +110,28 @@ class ThreadState(unittest.TestCase):
         self.assertTrue(finished.startswith("# Done\n"))
         self.assertEqual(request("/plan", token, "PUT", {"base": finished, "args": ["undo", "1"]})[0], 409)
         self.assertEqual(self.path.read_text(), finished)
+
+    def test_keyboard_poll_returns_promptly(self):
+        server, _ = self.start_inbox()
+        token = server.new_session()
+
+        def read_input():
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", server.server_port, timeout=2
+            )
+            connection.request(
+                "GET", "/input", headers={"Authorization": "Bearer " + token}
+            )
+            response = connection.getresponse()
+            result = response.status, response.read()
+            connection.close()
+            return result
+
+        started = time.monotonic()
+        self.assertEqual(read_input(), (200, b""))
+        self.assertLess(time.monotonic() - started, 1)
+        server.session[1].put(b"go")
+        self.assertEqual(read_input(), (200, b"go"))
 
     def test_scoped_token_and_routes(self):
         server, get = self.start_inbox()

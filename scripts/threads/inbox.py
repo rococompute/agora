@@ -15,6 +15,11 @@ from plan import line, parse
 from state import landing, locked, save_plan, submit
 
 
+# The guest keyboard helper blocks in this read, then sleeps and polls again.
+# Keep the wait short so the helper exits and the guest can run other commands.
+input_wait = 0.2
+
+
 class Inbox(ThreadingHTTPServer):
     daemon_threads = False
 
@@ -78,7 +83,7 @@ class Request(BaseHTTPRequestHandler):
             route = (self.command, self.path)
             if route == ("GET", "/input"):
                 try:
-                    raw = session[1].get(timeout=4)
+                    raw = session[1].get(timeout=input_wait)
                 except queue.Empty:
                     raw = b""
                 return self.reply(200, raw)
