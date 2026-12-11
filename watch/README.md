@@ -3,9 +3,9 @@
 The app source is `Agora.soma`. It uses Soma Mobile's checked graph
 declaration. The host feed reads the same Agora registry as C12 and runs D3-force
 using C12's radial layout and edge avoidance. The watch draws the resulting
-positions as an unlabeled map. Hold the map to talk to Gizmo: after half a
-second a tap and a red Listening badge show that it is recording, and lifting
-your finger sends it. Gizmo's answer plays and stays on screen until you tap
+positions as an unlabeled map. Tap the map to talk to Gizmo: a haptic and a red
+Listening badge show that it is recording, and a second tap sends it (so do
+the 60-second limit and leaving the app). Gizmo's answer plays and stays on screen until you tap
 it (see [Talk to Gizmo](#talk-to-gizmo)). VoiceOver can read the graph’s node
 names, and its Talk action starts and sends a recording.
 
