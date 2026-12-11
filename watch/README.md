@@ -120,7 +120,9 @@ on the Mac: SpeechTranscriber (macOS 26) transcribes on device, and `say`
 reads the reply. Gizmo must be running in RPC mode. The server connects to its
 relay (`runtime/gizmo/gizmo-rpc.sock`), sends one Pi prompt, and speaks the
 last assistant message once Pi settles. Narration between tool calls is not
-spoken.
+spoken. The prompt is the transcript after a 🎙 mark. Gizmo's
+`INSTRUCTIONS.md` tells it that such a message was spoken and that its answer
+should be a few plain spoken sentences. The chat shows only what was said.
 
 It answers only on the home network. It binds one private IPv4 address and
 refuses clients outside that address's subnet. Don't publish it with

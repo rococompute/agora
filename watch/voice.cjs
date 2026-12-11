@@ -19,9 +19,9 @@ const THREAD = "gizmo";
 const MAX_BODY = 8 * 1024 * 1024;
 const AUDIO = { "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac",
   "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/x-caf": ".caf" };
-const VOICE_NOTE = "[Voice from the operator's watch. Your final message is read aloud to them: " +
-  "answer in one to three short spoken sentences, in plain words, with no markdown, lists, code " +
-  "or links. If the work will take longer, say what you started; details can wait for the chat.]";
+// Gizmo's INSTRUCTIONS.md says how to answer a message with this mark, so
+// the chat shows only what was said.
+const VOICE_MARK = "🎙 ";
 
 class Refusal extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -277,7 +277,7 @@ function serve(cfg, { key, tls, bin, log = console.error }) {
         const started = Date.now();
         const heard = type === "text/plain" ? body.toString("utf8").trim() : await hear(bin, body, AUDIO[type]);
         if (!heard) throw new Refusal(422, "no speech was recognized");
-        const answer = await ask(cfg, VOICE_NOTE + "\n" + heard);
+        const answer = await ask(cfg, VOICE_MARK + heard);
         const result = { heard, reply: answer };
         if (answer && url.searchParams.get("speak") !== "0") {
           result.audio = { type: "audio/mp4", data: (await speak(cfg, answer)).toString("base64") };

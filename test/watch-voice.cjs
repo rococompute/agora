@@ -128,7 +128,7 @@ async function main() {
     const audio = Buffer.from(r.json.audio.data, "base64");
     assert.equal(r.json.audio.type, "audio/mp4");
     assert.equal(audio.subarray(4, 8).toString(), "ftyp");
-    assert.match(prompts.at(-1), /^\[Voice from the operator's watch\. .*\]\nWhat is running\?$/s);
+    assert.equal(prompts.at(-1), "🎙 What is running?");
 
     r = await ask({ body: "No audio please", pathname: "/voice?speak=0" });
     assert.equal(r.status, 200);
