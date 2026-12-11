@@ -124,8 +124,9 @@ spoken. The prompt is the transcript after a 🎙 mark. Gizmo's
 `INSTRUCTIONS.md` tells it that such a message was spoken and that its answer
 should be a few plain spoken sentences. The chat shows only what was said.
 
-It answers only on the home network. It binds one private IPv4 address and
-refuses clients outside that address's subnet. Don't publish it with
+It answers on the home network, and optionally on your tailnet (below). It
+binds one private IPv4 address and refuses clients outside that address's
+subnet. Don't publish it with
 `tailscale serve` or `funnel`, or forward its port. TLS uses a self-signed
 P-256 certificate for that address. The watch app pins its public key, so no
 certificate is installed on the watch. Every request also needs the bearer
@@ -157,6 +158,30 @@ a new certificate and pin, so reserve the Mac's address on the router.
 `AGORA_VOICE_TIMEOUT` (seconds, default 300) bounds the wait for Gizmo, and
 `AGORA_VOICE_SAY_VOICE` picks a `say -v` voice.
 
+### Away from home, through the iPhone's Tailscale
+
+Set `AGORA_VOICE_TAILNET` to the Mac's Tailscale address (`tailscale ip -4`)
+to also serve on the tailnet. A watch off the home Wi-Fi sends its traffic
+through the paired iPhone, so with Tailscale connected on the iPhone it can
+reach the Mac there. The tailnet listener uses the same certificate, key and
+turn lock, and answers only devices that `tailscale whois` says belong to the
+Mac's own Tailscale user; a device shared into the tailnet gets 403. If
+Tailscale isn't up yet it retries every 30 seconds without affecting the home
+listener. `--install` records the Tailscale CLI's path
+(`AGORA_VOICE_TAILSCALE`) for launchd.
+
+```sh
+AGORA_VOICE_BIND=192.168.1.20 AGORA_VOICE_TAILNET=100.97.110.81 node agora/watch/voice.cjs --install
+```
+
+The feed must listen there too: give it both addresses,
+`AGORA_WATCH_BIND=192.168.1.20,100.97.110.81` (for C12's mirror, in the
+launcher script that `agoraWatchFeedLauncher` names). Build the app with the
+same `AGORA_VOICE_TAILNET`: `build.sh` then adds the tailnet feed and voice
+URLs as fallbacks. The app keeps using the home addresses while they answer.
+When they don't, it checks each address's health (a few seconds each) before
+sending a recording, and keeps using whichever answered.
+
 - `POST /voice` with `Authorization: Bearer KEY` and a recording
   (`audio/mp4`, `audio/aac`, `audio/wav` or `audio/x-caf`) or `text/plain`.
   The reply is `{"heard", "reply", "audio": {"type": "audio/mp4", "data":
@@ -164,7 +189,7 @@ a new certificate and pin, so reserve the Mac's address on the router.
   itself.
 - `GET /voice/health` returns `{"gizmo": STATE, "rpc": BOOL}`.
 
-Errors are JSON `{"error"}`: 401 wrong key, 403 off the home subnet, 409 a
+Errors are JSON `{"error"}`: 401 wrong key, 403 off the home subnet (or another Tailscale user's device), 409 a
 turn already in progress or Gizmo busy with another run, 415 unknown body
 type, 422 no speech heard, 503 Gizmo not running in RPC mode or its relay
 unavailable (it admits one client, such as C12's chat), and 504 Gizmo still

@@ -82,7 +82,9 @@ if (require.main === module) {
     if (process.ppid !== owner) process.exit(0);
   }, 1000).unref();
   const port = Number(process.env.AGORA_WATCH_PORT || 18767);
-  const bind = process.env.AGORA_WATCH_BIND || "127.0.0.1";
+  // One address, or several separated by commas (the home Wi-Fi address and
+  // this Mac's Tailscale address, for a watch away from home).
+  const binds = (process.env.AGORA_WATCH_BIND || "127.0.0.1").split(",").map(s => s.trim()).filter(Boolean);
   const cli = process.env.AGORA_WATCH_C12_CLI;
   const key = process.env.AGORA_WATCH_C12_KEY;
   if (cli && !/^[a-f0-9]{64}$/.test(key || "")) throw new Error("Set AGORA_WATCH_C12_KEY to a random 32-byte hex value");
@@ -118,9 +120,20 @@ if (require.main === module) {
     } catch { return () => {}; }
   }
   const updates = require("./graph-updates.cjs").graphUpdates(snapshot, observe);
-  http.createServer((req, res) => {
+  const handler = (req, res) => {
     if (req.method !== "GET" || req.url !== route) { res.writeHead(404).end(); return; }
     updates(req, res);
-  }).listen(port, bind, () => console.log("Agora watch feed listening on", bind, port));
+  };
+  binds.forEach((bind, index) => {
+    const server = http.createServer(handler);
+    const listen = () => server.listen(port, bind);
+    server.on("listening", () => console.log("Agora watch feed listening on", bind, port));
+    // The first address is required; a later one (Tailscale) may come and go.
+    if (index > 0) server.on("error", e => {
+      console.error(`Agora watch feed: ${bind}: ${e.message}; retrying in 30s`);
+      setTimeout(listen, 30000).unref();
+    });
+    listen();
+  });
 }
 module.exports = { graph };

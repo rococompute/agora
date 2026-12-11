@@ -1,7 +1,10 @@
 // Push-to-talk for the operator's watch: a recording in, Gizmo's spoken reply out.
 //
-// Home network only. The listener binds one private IPv4 address and answers
-// only clients on that address's subnet. TLS uses a self-signed certificate
+// Home network first. The listener binds one private IPv4 address and answers
+// only clients on that address's subnet. With AGORA_VOICE_TAILNET set to this
+// Mac's Tailscale address it also listens there, for the watch away from home
+// (through its iPhone's Tailscale), and answers only devices that `tailscale
+// whois` says belong to this Mac's own Tailscale user. TLS uses a self-signed certificate
 // the watch app pins (no trust settings on the watch), and every request
 // carries a bearer key. Speech stays on this Mac: SpeechTranscriber hears,
 // `say` speaks. Gizmo is reached through its RPC relay, so a voice turn is
@@ -14,6 +17,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { execFile, execFileSync, spawnSync } = require("node:child_process");
+const { promisify } = require("node:util");
 
 const THREAD = "gizmo";
 const MAX_BODY = 8 * 1024 * 1024;
@@ -35,10 +39,15 @@ function settings(env = process.env) {
   }
   const iface = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === "IPv4" && i.address === bind);
   if (!iface) throw new Error(`No network interface has ${bind}; check the Mac's current Wi-Fi address`);
+  const tailnet = env.AGORA_VOICE_TAILNET || null;
+  if (tailnet && !(net.isIPv4(tailnet) && tailnetIPv4(tailnet))) {
+    throw new Error(`AGORA_VOICE_TAILNET=${tailnet} must be this Mac's Tailscale IPv4 address (100.64.0.0/10; tailscale ip -4)`);
+  }
   const timeout = Number(env.AGORA_VOICE_TIMEOUT || 300);
   if (!(timeout > 0)) throw new Error("AGORA_VOICE_TIMEOUT is a number of seconds");
   return {
-    bind, netmask: iface.netmask,
+    bind, netmask: iface.netmask, tailnet,
+    tailscale: env.AGORA_VOICE_TAILSCALE || "tailscale",
     port: Number(env.AGORA_VOICE_PORT || 18770),
     home: path.resolve(env.AGORA_HOME || path.resolve(__dirname, "../.agora")),
     dir: path.resolve(env.AGORA_VOICE_DIR || path.join(os.homedir(), "Library/Application Support/agora/voice")),
@@ -51,6 +60,31 @@ function settings(env = process.env) {
 function privateIPv4(address) {
   const [a, b] = address.split(".").map(Number);
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+// Tailscale hands out addresses from the CGNAT range 100.64.0.0/10.
+function tailnetIPv4(address) {
+  const [a, b] = address.split(".").map(Number);
+  return a === 100 && b >= 64 && b <= 127;
+}
+
+// Whether a tailnet peer belongs to the Tailscale user this Mac is signed in
+// as, so a device someone shared into the tailnet is refused. Answers are
+// cached briefly; any failure to ask refuses.
+function tailnetOwner(cfg, run = promisify(execFile)) {
+  const cache = new Map();
+  return async remote => {
+    const hit = cache.get(remote);
+    if (hit && hit.until > Date.now()) return hit.ok;
+    let ok = false;
+    try {
+      const json = async args => JSON.parse((await run(cfg.tailscale, args, { timeout: 5000 })).stdout);
+      const [self, peer] = await Promise.all([json(["status", "--json", "--peers=false"]), json(["whois", "--json", remote])]);
+      ok = Boolean(self.Self && peer.UserProfile) && String(self.Self.UserID) === String(peer.UserProfile.ID);
+    } catch {}
+    cache.set(remote, { ok, until: Date.now() + 5 * 60 * 1000 });
+    return ok;
+  };
 }
 
 function sameSubnet(a, b, mask) {
@@ -245,7 +279,7 @@ function equalKey(given, key) {
   return crypto.timingSafeEqual(digest(given), digest("Bearer " + key));
 }
 
-function serve(cfg, { key, tls, bin, log = console.error }) {
+function serve(cfg, { key, tls, bin, log = console.error, owner = cfg.tailnet ? tailnetOwner(cfg) : null }) {
   let busy = false;
   const reply = (res, status, value) => {
     const body = JSON.stringify(value);
@@ -256,7 +290,12 @@ function serve(cfg, { key, tls, bin, log = console.error }) {
   const server = https.createServer({ cert: tls.cert, key: tls.key, minVersion: "TLSv1.2" }, async (req, res) => {
     try {
       const remote = (req.socket.remoteAddress || "").replace(/^::ffff:/, "");
-      if (!net.isIPv4(remote) || !sameSubnet(remote, cfg.bind, cfg.netmask)) {
+      const local = (req.socket.localAddress || "").replace(/^::ffff:/, "");
+      if (cfg.tailnet && local === cfg.tailnet) {
+        if (!net.isIPv4(remote) || !tailnetIPv4(remote) || !(await owner(remote))) {
+          throw new Refusal(403, "voice over Tailscale is only answered for this Mac's own Tailscale user");
+        }
+      } else if (!net.isIPv4(remote) || !sameSubnet(remote, cfg.bind, cfg.netmask)) {
         throw new Refusal(403, "voice is only answered on the home network");
       }
       if (!equalKey(req.headers.authorization || "", key)) throw new Refusal(401, "missing or wrong voice key");
@@ -301,7 +340,8 @@ function setup(cfg) {
   fs.mkdirSync(cfg.dir, { recursive: true, mode: 0o700 });
   const { key, file } = bearerKey(cfg);
   const tls = certificate(cfg);
-  return { key, keyFile: file, tls, url: `https://${cfg.bind}:${cfg.port}/voice` };
+  return { key, keyFile: file, tls, url: `https://${cfg.bind}:${cfg.port}/voice`,
+    tailnetUrl: cfg.tailnet ? `https://${cfg.tailnet}:${cfg.port}/voice` : null };
 }
 
 // A per-user LaunchAgent keeps the endpoint running across logins and
@@ -327,6 +367,13 @@ function install(cfg) {
   const env = { AGORA_VOICE_BIND: cfg.bind, AGORA_VOICE_PORT: String(cfg.port), AGORA_HOME: cfg.home,
     AGORA_VOICE_DIR: cfg.dir, AGORA_VOICE_TIMEOUT: String(cfg.timeout / 1000), PATH: process.env.PATH || "/usr/bin:/bin" };
   if (cfg.voice) env.AGORA_VOICE_SAY_VOICE = cfg.voice;
+  if (cfg.tailnet) {
+    env.AGORA_VOICE_TAILNET = cfg.tailnet;
+    // launchd's PATH may not reach the Tailscale CLI, so record where it is now.
+    const found = spawnSync("/bin/sh", ["-c", 'command -v "$0"', cfg.tailscale], { encoding: "utf8" }).stdout.trim();
+    if (!found) throw new Error(`no ${cfg.tailscale} on PATH; set AGORA_VOICE_TAILSCALE to the Tailscale CLI`);
+    env.AGORA_VOICE_TAILSCALE = found;
+  }
   const xml = v => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const entries = Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}</string>`).join("\n");
   fs.mkdirSync(path.dirname(agent.plist), { recursive: true });
@@ -350,15 +397,22 @@ ${entries}
 </plist>
 `);
   spawnSync("launchctl", ["bootout", `${agent.domain}/${agent.label}`], { stdio: "ignore" });
-  execFileSync("launchctl", ["bootstrap", agent.domain, agent.plist]);
+  // bootout returns before launchd lets go of the old job; bootstrap fails
+  // with an I/O error until it has.
+  for (let attempt = 1; ; attempt++) {
+    const loaded = spawnSync("launchctl", ["bootstrap", agent.domain, agent.plist], { encoding: "utf8" });
+    if (loaded.status === 0) break;
+    if (attempt === 20) throw new Error(`launchctl bootstrap failed: ${(loaded.stderr || "").trim()}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  }
   console.error(`voice: installed ${agent.label}; log ${agent.log}; remove with --uninstall`);
 }
 
 function main(argv) {
   if (argv.includes("--uninstall")) return uninstall();
   const cfg = settings();
-  const { key, keyFile, tls, url } = setup(cfg);
-  const info = { url, pin: tls.pin, certificate: tls.certFile, keyFile: keyFile || "AGORA_VOICE_KEY" };
+  const { key, keyFile, tls, url, tailnetUrl } = setup(cfg);
+  const info = { url, tailnetUrl, pin: tls.pin, certificate: tls.certFile, keyFile: keyFile || "AGORA_VOICE_KEY" };
   if (argv.includes("--info")) {
     process.stdout.write(JSON.stringify(info, null, 2) + "\n");
     return;
@@ -367,10 +421,29 @@ function main(argv) {
   const bin = transcriber(cfg);
   const server = serve(cfg, { key, tls, bin });
   server.listen(cfg.port, cfg.bind, () => console.error(`voice: listening at ${url} (pin ${tls.pin}, key ${info.keyFile})`));
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.close(() => process.exit(0)));
+  const servers = [server];
+  if (cfg.tailnet) {
+    // Same handler, certificate and turn lock. Tailscale may come up after this
+    // starts or drop for a while: keep trying instead of taking the home
+    // listener down with it.
+    const tail = https.createServer({ cert: tls.cert, key: tls.key, minVersion: "TLSv1.2" },
+      (req, res) => server.emit("request", req, res));
+    tail.requestTimeout = server.requestTimeout;
+    const listen = () => tail.listen(cfg.port, cfg.tailnet);
+    tail.on("listening", () => console.error(`voice: also listening at ${tailnetUrl} for this Mac's Tailscale user`));
+    tail.on("error", e => {
+      console.error(`voice: Tailscale listener: ${e.message}; retrying in 30s`);
+      setTimeout(listen, 30000).unref();
+    });
+    listen();
+    servers.push(tail);
+  }
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => Promise.all(servers.map(s => new Promise(r => s.close(r)))).then(() => process.exit(0)));
+  }
 }
 
-module.exports = { ask, privateIPv4, sameSubnet, serve, settings, setup, textOf, transcriber };
+module.exports = { ask, privateIPv4, sameSubnet, serve, settings, setup, tailnetIPv4, tailnetOwner, textOf, transcriber };
 
 if (require.main === module) {
   try {

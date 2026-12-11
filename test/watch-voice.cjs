@@ -8,7 +8,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
-const { privateIPv4, sameSubnet, textOf } = require("../watch/voice.cjs");
+const { privateIPv4, sameSubnet, tailnetIPv4, tailnetOwner, textOf } = require("../watch/voice.cjs");
 
 const VOICE = path.resolve(__dirname, "../watch/voice.cjs");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agora-voice-"));
@@ -83,6 +83,25 @@ async function main() {
   assert.ok(!sameSubnet("192.168.2.20", "192.168.1.77", "255.255.255.0"));
   assert.equal(textOf([{ type: "text", text: " a " }, { type: "image" }, { type: "text", text: "b" }]), "a \nb");
 
+  // Over Tailscale only this Mac's own user's devices are answered.
+  assert.ok(tailnetIPv4("100.64.0.1") && tailnetIPv4("100.127.255.254"));
+  assert.ok(!tailnetIPv4("100.128.0.1") && !tailnetIPv4("100.63.0.1") && !tailnetIPv4("192.168.1.77"));
+  const peers = { "100.100.1.1": 7, "100.100.1.2": 8 };
+  let calls = 0;
+  const fake = async (_, args) => {
+    calls++;
+    if (args[0] === "status") return { stdout: JSON.stringify({ Self: { UserID: 7 } }) };
+    if (!(args[2] in peers)) throw new Error("no such peer");
+    return { stdout: JSON.stringify({ UserProfile: { ID: peers[args[2]] } }) };
+  };
+  const owner = tailnetOwner({ tailscale: "tailscale" }, fake);
+  assert.equal(await owner("100.100.1.1"), true);
+  assert.equal(await owner("100.100.1.2"), false, "another user's shared device");
+  assert.equal(await owner("100.100.1.3"), false, "unknown peer");
+  const before = calls;
+  assert.equal(await owner("100.100.1.1"), true);
+  assert.equal(calls, before, "answers are cached");
+
   const port = await free();
   const env = { ...process.env, AGORA_HOME: home, AGORA_VOICE_DIR: path.join(tmp, "voice"),
     AGORA_VOICE_BIND: "127.0.0.1", AGORA_VOICE_PORT: String(port), AGORA_VOICE_TIMEOUT: "3" };
@@ -94,8 +113,16 @@ async function main() {
     assert.match(refused.stderr, /private IPv4/);
   }
 
+  const offTailnet = spawnSync(process.execPath, [VOICE, "--info"], { env: { ...env, AGORA_VOICE_TAILNET: "192.168.1.9" }, encoding: "utf8" });
+  assert.equal(offTailnet.status, 2);
+  assert.match(offTailnet.stderr, /Tailscale IPv4/);
+  const tailInfo = JSON.parse(execFileSync(process.execPath, [VOICE, "--info"],
+    { env: { ...env, AGORA_VOICE_TAILNET: "100.101.102.103" }, encoding: "utf8" }));
+  assert.equal(tailInfo.tailnetUrl, `https://100.101.102.103:${port}/voice`);
+
   const info = JSON.parse(execFileSync(process.execPath, [VOICE, "--info"], { env, encoding: "utf8" }));
   assert.equal(info.url, `https://127.0.0.1:${port}/voice`);
+  assert.equal(info.tailnetUrl, null);
   const key = fs.readFileSync(info.keyFile, "utf8").trim();
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.equal(fs.statSync(info.keyFile).mode & 0o777, 0o600);
