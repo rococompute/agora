@@ -286,10 +286,12 @@ fixed list with its own `./agora`, never a shell: read state (`ls`,
 `pending`), read committed sources (`source repos|ls|cat|log`), create
 threads and markets (`--repo` names a checkout beside Agora, or `./DIR` in
 the guest, sent as a new repository's first commit; `--goal` is a guest
-file), and start, stop, tear down, merge, reject or `set --self-merge` only
-the runs it created. It can't operate on itself, pass `--workspace` or
-`--orchestrator`, or change groups. `agora help` in the guest prints the
-list. Every command the new runs execute still runs in their own guests.
+file), and start, stop, restart, tear down, merge, reject or
+`set --self-merge` any thread or market. That includes itself: the host runs
+those steps in a detached process after replying, so `agora thread restart
+ID` with its own ID loads an improved home in a fresh session (in RPC mode if
+it ran in RPC mode). The list has no `--workspace`, `--orchestrator` or group
+operations. `agora help` in the guest prints the list. Every command the new runs execute still runs in their own guests.
 
 The thread holds the agora's orchestrator lease from `thread new` until
 teardown, so there is one per agora, and none on a group member

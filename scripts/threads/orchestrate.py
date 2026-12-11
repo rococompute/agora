@@ -17,9 +17,11 @@ What the orchestrator may do:
   thread's `plan` or `pending`;
 - create threads and markets (`--repo` is a sibling checkout's name or a
   guest directory, sent as files);
-- start, stop, tear down, merge, reject and set only what it created;
-- never touch itself or another orchestrator, take or give a workspace, or
-  join, leave or invite to a group.
+- start, stop, restart, tear down, merge, reject and set any thread or
+  market, itself included. Operations on itself run detached once the reply
+  is sent, since stopping it ends the session that asked.
+It runs in a unikernel; the fixed list keeps it from running anything on the
+host beyond these Agora operations.
 """
 
 import importlib.util
@@ -28,6 +30,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -128,12 +131,12 @@ agora source cat REPO PATH                a file at HEAD
 agora source log REPO [-n N]              recent commits
 agora thread new --repo REPO|./DIR --goal FILE --agent AGENT [--id ID]
                  [--ci CMD] [--browser] [--self-merge on|off]
-agora thread start|stop|teardown ID       (threads you created)
-agora thread plan|pending ID              (any thread)
+agora thread start|stop|restart|teardown ID   any thread, this one included
+agora thread plan|pending ID
 agora thread merge ID N | reject ID N WHY | set ID --self-merge on|off
 agora market create ID --repo REPO|./DIR --goal FILE [--ci CMD]
                  [--participant NAME=PROVIDER]... [--durable] [--disposable-agents]
-agora market start|stop|teardown ID       (markets you created)
+agora market start|stop|teardown ID       any market
 
 REPO is a checkout beside Agora (see agora source repos). ./DIR or /DIR is a
 directory in this guest; it is sent as a new repository's first commit.
@@ -208,13 +211,37 @@ def ident(value, what="id"):
     return value
 
 
-def mine(held, kind, value, thread):
-    ident(value)
-    if value == thread:
-        raise Refused("the orchestrator can't operate on itself")
-    if f"{kind}:{value}" not in held["created"]:
-        raise Refused(f"{kind} {value} wasn't created by the orchestrator; ask the operator")
-    return value
+def rpc_flag(name):
+    """A thread started for the chat relay restarts in the same mode."""
+    try:
+        state = json.loads((ROOT / "runtime" / name / "thread.json").read_text())
+    except (OSError, ValueError):
+        return []
+    return ["--rpc"] if state.get("rpc") else []
+
+
+def on_self(thread, sub):
+    """Stop, restart or tear down the orchestrator after this reply reaches it.
+
+    Stopping the orchestrator ends the session that asked, so the host runs the
+    steps in a detached process; a restart loads its improved home."""
+    steps = {"stop": [["thread", "stop", thread]],
+             "restart": [["thread", "stop", thread], ["thread", "start", thread, *rpc_flag(thread)]],
+             "teardown": [["thread", "teardown", thread]]}[sub]
+    script = ("import json, subprocess, sys, time\ntime.sleep(2)\n"
+              "for step in json.loads(sys.argv[2]):\n"
+              "    if subprocess.run([sys.argv[1], *step]).returncode:\n        break\n")
+    log = ROOT / "group" / "orchestrator-self.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as out:
+        subprocess.Popen([sys.executable, "-c", script, str(SOURCE / "agora"), json.dumps(steps)],
+                         cwd=SOURCE, env=dict(os.environ, AGORA_HOME=str(ROOT)), stdin=subprocess.DEVNULL,
+                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    if sub == "teardown":
+        forget_created("thread", thread)
+    verb = {"stop": "stopping", "restart": "restarting", "teardown": "tearing down"}[sub]
+    return {"status": 0, "output": f"{verb} {thread} in a moment; this session ends. "
+                                   f"Save first if anything is unsaved.\n"}
 
 
 def checkouts():
@@ -357,17 +384,23 @@ def threads(thread, held, sub, rest, request):
         return result
     if sub in ("plan", "pending") and len(rest) == 1:
         return agora("thread", sub, ident(rest[0]))
-    if sub in ("start", "stop", "teardown") and len(rest) == 1:
-        result = agora("thread", sub, mine(held, "thread", rest[0], thread))
+    if sub in ("start", "stop", "restart", "teardown") and len(rest) == 1:
+        name = ident(rest[0])
+        if name == thread and sub != "start":
+            return on_self(thread, sub)
+        if sub == "restart":
+            stopped = agora("thread", "stop", name)
+            return stopped if stopped["status"] else agora("thread", "start", name, *rpc_flag(name))
+        result = agora("thread", sub, name, *(rpc_flag(name) if sub == "start" else []))
         if sub == "teardown" and result["status"] == 0:
-            forget_created("thread", rest[0])
+            forget_created("thread", name)
         return result
     if sub == "merge" and len(rest) == 2 and rest[1].isdigit():
-        return agora("thread", "merge", mine(held, "thread", rest[0], thread), rest[1])
+        return agora("thread", "merge", ident(rest[0]), rest[1])
     if sub == "reject" and len(rest) == 3 and rest[1].isdigit():
-        return agora("thread", "reject", mine(held, "thread", rest[0], thread), rest[1], rest[2])
+        return agora("thread", "reject", ident(rest[0]), rest[1], rest[2])
     if sub == "set" and len(rest) == 3 and rest[1] == "--self-merge" and rest[2] in ("on", "off"):
-        return agora("thread", "set", mine(held, "thread", rest[0], thread), *rest[1:])
+        return agora("thread", "set", ident(rest[0]), *rest[1:])
     raise Refused(f"unsupported: agora thread {sub} {' '.join(rest)}; see agora help")
 
 
@@ -399,7 +432,7 @@ def markets(thread, held, sub, rest, request):
             note_created("market", market)
         return result
     if sub in ("start", "stop", "teardown") and len(rest) == 1:
-        result = agora("market", sub, mine(held, "market", rest[0], thread))
+        result = agora("market", sub, ident(rest[0], "market id"))
         if sub == "teardown" and result["status"] == 0:
             forget_created("market", rest[0])
         return result

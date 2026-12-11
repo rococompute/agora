@@ -90,7 +90,7 @@ def main(tmp):
     assert r.returncode and "already keeps" in r.stderr, r.stderr
     r = cli("new", "--id", "bare", "--agent", "sh", "--goal", keep / "GOAL.md", "--orchestrator", check=False)
     assert r.returncode and "needs --workspace" in r.stderr, r.stderr
-    # An operator's thread, which the orchestrator may read but not drive.
+    # An operator's thread, which the orchestrator may read and drive.
     cli("new", "--id", "operator", "--agent", "sh", "--repo", seed, "--goal", keep / "GOAL.md")
     # A joining agora is refused before it calls anyone while it holds the lease.
     r = run(AGORA, "group", "join", "agora-join://127.0.0.1:9/x", check=False)
@@ -124,8 +124,8 @@ def main(tmp):
             (root / "group/orchestrator.json").read_text())["created"])
         assert (runs / "child/GOAL.md").read_text() == "build\n"
         keys("agora thread plan operator", "Plan")
-        keys("agora thread stop operator", "wasn't created by the orchestrator")
-        keys("agora thread teardown gizmo", "can't operate on itself")
+        # Any run may be driven, not only those the orchestrator created.
+        keys("agora thread set operator --self-merge on && echo set-ok", "set-ok")
         keys("agora thread new --id x --repo kykeon --goal proj-goal.md --agent sh --workspace /x",
              "unsupported option --workspace")
         keys("agora group join agora-join://h:1/t", "unsupported command")
