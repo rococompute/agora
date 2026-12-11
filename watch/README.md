@@ -101,6 +101,53 @@ thread plans and landing reviews, magenta builds and remote compute, and
 violet browsers. Without a C12 window, the registry feed shows each thread's
 plan, its agent while running, and reviews while landings are pending.
 
+## Talk to Gizmo
+
+`watch/voice.cjs` is the Mac side of push-to-talk. It turns a recording into
+a Gizmo prompt and answers with Gizmo's reply as text and speech. Speech stays
+on the Mac: SpeechTranscriber (macOS 26) transcribes on device, and `say`
+reads the reply. Gizmo must be running in RPC mode. The server connects to its
+relay (`runtime/gizmo/gizmo-rpc.sock`), sends one Pi prompt, and speaks the
+last assistant message once Pi settles. Narration between tool calls is not
+spoken.
+
+It answers only on the home network. It binds one private IPv4 address and
+refuses clients outside that address's subnet. Don't publish it with
+`tailscale serve` or `funnel`, or forward its port. TLS uses a self-signed
+P-256 certificate for that address. The watch app pins its public key, so no
+certificate is installed on the watch. Every request also needs the bearer
+key.
+
+```sh
+AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs --info   # URL, pin, key file
+AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs
+```
+
+The first run creates `~/Library/Application Support/agora/voice/` (override
+with `AGORA_VOICE_DIR`) with the key (`key`, mode 0600), the certificate
+(`tls/`) and the compiled transcriber (`bin/`). `--info` prints what the watch
+build needs: the URL and the `sha256/` SPKI pin. A different bind address gets
+a new certificate and pin, so reserve the Mac's address on the router.
+`AGORA_VOICE_KEY` replaces the key file, `AGORA_VOICE_PORT` defaults to 18770,
+`AGORA_VOICE_TIMEOUT` (seconds, default 300) bounds the wait for Gizmo, and
+`AGORA_VOICE_SAY_VOICE` picks a `say -v` voice.
+
+- `POST /voice` with `Authorization: Bearer KEY` and a recording
+  (`audio/mp4`, `audio/aac`, `audio/wav` or `audio/x-caf`) or `text/plain`.
+  The reply is `{"heard", "reply", "audio": {"type": "audio/mp4", "data":
+  BASE64}}`. Add `?speak=0` to skip the audio when the watch speaks it
+  itself.
+- `GET /voice/health` returns `{"gizmo": STATE, "rpc": BOOL}`.
+
+Errors are JSON `{"error"}`: 401 wrong key, 403 off the home subnet, 409 a
+turn already in progress or Gizmo busy with another run, 415 unknown body
+type, 422 no speech heard, 503 Gizmo not running in RPC mode or its relay
+unavailable (it admits one client, such as C12's chat), and 504 Gizmo still
+working at the timeout. A 504 turn still finishes in Gizmo's chat.
+
+`node test/watch-voice.cjs` checks TLS pinning, keys, transcription, speech
+and every error path against a stand-in relay.
+
 The watch icon uses Phosphor's regular Share Network glyph in Solarized
 base2 on a solid base03 background. Soma packages the adjacent
 `Agora.watch-icon.png` as the primary icon for both build types.

@@ -1,0 +1,330 @@
+// Push-to-talk for the operator's watch: a recording in, Gizmo's spoken reply out.
+//
+// Home network only. The listener binds one private IPv4 address and answers
+// only clients on that address's subnet. TLS uses a self-signed certificate
+// the watch app pins (no trust settings on the watch), and every request
+// carries a bearer key. Speech stays on this Mac: SpeechTranscriber hears,
+// `say` speaks. Gizmo is reached through its RPC relay, so a voice turn is
+// an ordinary Pi prompt and its final assistant message is the answer.
+"use strict";
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const https = require("node:https");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { execFile, execFileSync } = require("node:child_process");
+
+const THREAD = "gizmo";
+const MAX_BODY = 8 * 1024 * 1024;
+const AUDIO = { "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac",
+  "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/x-caf": ".caf" };
+const VOICE_NOTE = "[Voice from the operator's watch. Your final message is read aloud to them: " +
+  "answer in one to three short spoken sentences, in plain words, with no markdown, lists, code " +
+  "or links. If the work will take longer, say what you started; details can wait for the chat.]";
+
+class Refusal extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+function settings(env = process.env) {
+  const bind = env.AGORA_VOICE_BIND;
+  if (!bind) throw new Error("Set AGORA_VOICE_BIND to this Mac's home Wi-Fi address (System Settings > Wi-Fi > Details), e.g. 192.168.1.20");
+  if (!net.isIPv4(bind) || !privateIPv4(bind)) {
+    throw new Error(`AGORA_VOICE_BIND=${bind} must be a private IPv4 address (10/8, 172.16/12, 192.168/16, or 127/8 for tests) so the endpoint stays on the home network`);
+  }
+  const iface = Object.values(os.networkInterfaces()).flat().find(i => i && i.family === "IPv4" && i.address === bind);
+  if (!iface) throw new Error(`No network interface has ${bind}; check the Mac's current Wi-Fi address`);
+  const timeout = Number(env.AGORA_VOICE_TIMEOUT || 300);
+  if (!(timeout > 0)) throw new Error("AGORA_VOICE_TIMEOUT is a number of seconds");
+  return {
+    bind, netmask: iface.netmask,
+    port: Number(env.AGORA_VOICE_PORT || 18770),
+    home: path.resolve(env.AGORA_HOME || path.resolve(__dirname, "../.agora")),
+    dir: path.resolve(env.AGORA_VOICE_DIR || path.join(os.homedir(), "Library/Application Support/agora/voice")),
+    key: env.AGORA_VOICE_KEY,
+    timeout: timeout * 1000,
+    voice: env.AGORA_VOICE_SAY_VOICE || "",
+  };
+}
+
+function privateIPv4(address) {
+  const [a, b] = address.split(".").map(Number);
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function sameSubnet(a, b, mask) {
+  const n = s => s.split(".").reduce((v, part) => ((v << 8) | Number(part)) >>> 0, 0);
+  return ((n(a) ^ n(b)) & n(mask)) === 0;
+}
+
+function bearerKey(cfg) {
+  if (cfg.key) {
+    if (!/^[0-9a-f]{64}$/.test(cfg.key)) throw new Error("AGORA_VOICE_KEY must be 64 lowercase hex characters (openssl rand -hex 32)");
+    return { key: cfg.key, file: null };
+  }
+  const file = path.join(cfg.dir, "key");
+  try {
+    return { key: fs.readFileSync(file, "utf8").trim(), file };
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  const key = crypto.randomBytes(32).toString("hex");
+  fs.writeFileSync(file, key + "\n", { mode: 0o600, flag: "wx" });
+  return { key, file };
+}
+
+// A self-signed P-256 certificate for exactly the bind address. A new address
+// gets a new certificate, and the watch app needs the new pin.
+function certificate(cfg) {
+  const dir = path.join(cfg.dir, "tls");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const certFile = path.join(dir, "cert.pem"), keyFile = path.join(dir, "key.pem");
+  let cert;
+  try {
+    cert = new crypto.X509Certificate(fs.readFileSync(certFile));
+    if (!cert.checkIP(cfg.bind)) cert = null;
+  } catch {
+    cert = null;
+  }
+  if (!cert) {
+    const tmp = fs.mkdtempSync(path.join(dir, "new-"));
+    try {
+      execFileSync("openssl", [
+        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+        "-keyout", path.join(tmp, "key.pem"), "-out", path.join(tmp, "cert.pem"), "-days", "3650",
+        "-subj", "/CN=Agora voice", "-addext", `subjectAltName=IP:${cfg.bind}`,
+        "-addext", "extendedKeyUsage=serverAuth",
+      ], { stdio: ["ignore", "ignore", "pipe"] });
+      fs.chmodSync(path.join(tmp, "key.pem"), 0o600);
+      fs.renameSync(path.join(tmp, "key.pem"), keyFile);
+      fs.renameSync(path.join(tmp, "cert.pem"), certFile);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    cert = new crypto.X509Certificate(fs.readFileSync(certFile));
+  }
+  const spki = cert.publicKey.export({ type: "spki", format: "der" });
+  return {
+    cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile), certFile,
+    pin: "sha256/" + crypto.createHash("sha256").update(spki).digest("base64"),
+  };
+}
+
+// Compile the transcriber once per source version; older builds are removed.
+function transcriber(cfg) {
+  const source = path.join(__dirname, "transcribe.swift");
+  const hash = crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex").slice(0, 12);
+  const dir = path.join(cfg.dir, "bin");
+  const bin = path.join(dir, "transcribe-" + hash);
+  if (!fs.existsSync(bin)) {
+    fs.mkdirSync(dir, { recursive: true });
+    execFileSync("xcrun", ["swiftc", "-O", "-parse-as-library", source, "-o", bin + ".tmp"], { stdio: "inherit" });
+    fs.renameSync(bin + ".tmp", bin);
+  }
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith("transcribe-") && path.join(dir, name) !== bin) fs.rmSync(path.join(dir, name), { force: true });
+  }
+  return bin;
+}
+
+function run(file, args, timeout) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) reject(new Error(`${path.basename(file)} failed: ${(stderr || error.message).trim()}`));
+      else resolve(stdout);
+    });
+  });
+}
+
+function gizmoState(cfg) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(cfg.home, "runtime", THREAD, "thread.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// One Pi prompt through Gizmo's RPC relay. Resolves with the text of the last
+// assistant message once Pi settles, so tool calls in between are not spoken.
+function ask(cfg, message) {
+  const state = gizmoState(cfg);
+  if (!state || state.state !== "running" || !state.rpc) {
+    throw new Refusal(503, "Gizmo isn't running in RPC mode; start it with gizmo/scripts/start");
+  }
+  const id = "voice-" + crypto.randomBytes(6).toString("hex");
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(path.join(cfg.home, "runtime", THREAD, "gizmo-rpc.sock"));
+    let buffer = Buffer.alloc(0), accepted = false, settled = false, answer = "";
+    const finish = (error, value) => {
+      clearTimeout(timer);
+      sock.destroy();
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Refusal(504,
+      "Gizmo is still working; the answer will be in its chat")), cfg.timeout);
+    sock.on("connect", () => sock.write(JSON.stringify({ type: "prompt", id, message }) + "\n"));
+    sock.on("error", e => finish(new Refusal(503, `Gizmo's chat relay is unavailable (${e.code || e.message})`)));
+    sock.on("close", () => finish(new Refusal(503, "Gizmo's chat relay closed before it answered")));
+    sock.on("data", chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      // Split on LF only: JSON strings may hold U+2028/U+2029.
+      let nl;
+      while ((nl = buffer.indexOf(10)) >= 0) {
+        const line = buffer.subarray(0, nl).toString("utf8").replace(/\r$/, "");
+        buffer = buffer.subarray(nl + 1);
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.type === "relay_error") return finish(new Refusal(503, `Gizmo's chat relay refused: ${event.message}`));
+        if (event.type === "response" && event.id === id) {
+          if (!event.success) return finish(new Refusal(409, `Gizmo didn't take the message: ${event.error}`));
+          if (event.data && event.data.disposition === "handled") return finish(null, "");
+          accepted = true;
+        } else if (event.type === "message_end" && event.message && event.message.role === "assistant") {
+          const text = textOf(event.message.content);
+          if (text) answer = text;
+        } else if (event.type === "agent_settled") {
+          settled = true;
+        }
+        if (accepted && settled) return finish(null, answer);
+      }
+    });
+  });
+}
+
+function textOf(content) {
+  if (typeof content === "string") return content.trim();
+  return (Array.isArray(content) ? content : [])
+    .filter(block => block && block.type === "text" && typeof block.text === "string")
+    .map(block => block.text).join("\n").trim();
+}
+
+async function speak(cfg, text) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agora-voice-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "reply.txt"), text);
+    const out = path.join(tmp, "reply.m4a");
+    // -f reads the text from a file, so a reply can't be taken for an option.
+    await run("say", ["-o", out, "--data-format=aac", ...(cfg.voice ? ["-v", cfg.voice] : []),
+      "-f", path.join(tmp, "reply.txt")], 120000);
+    return fs.readFileSync(out);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function hear(bin, body, ext) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agora-voice-"));
+  try {
+    const file = path.join(tmp, "speech" + ext);
+    fs.writeFileSync(file, body);
+    return (await run(bin, [file], 120000)).trim();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const parts = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new Refusal(413, "recording exceeds 8 MiB"));
+        req.destroy();
+      } else parts.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(parts)));
+    req.on("error", reject);
+  });
+}
+
+function equalKey(given, key) {
+  const digest = s => crypto.createHash("sha256").update(s).digest();
+  return crypto.timingSafeEqual(digest(given), digest("Bearer " + key));
+}
+
+function serve(cfg, { key, tls, bin, log = console.error }) {
+  let busy = false;
+  const reply = (res, status, value) => {
+    const body = JSON.stringify(value);
+    res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
+      "Cache-Control": "no-store" });
+    res.end(body);
+  };
+  const server = https.createServer({ cert: tls.cert, key: tls.key, minVersion: "TLSv1.2" }, async (req, res) => {
+    try {
+      const remote = (req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+      if (!net.isIPv4(remote) || !sameSubnet(remote, cfg.bind, cfg.netmask)) {
+        throw new Refusal(403, "voice is only answered on the home network");
+      }
+      if (!equalKey(req.headers.authorization || "", key)) throw new Refusal(401, "missing or wrong voice key");
+      const url = new URL(req.url, "https://voice.invalid");
+      if (req.method === "GET" && url.pathname === "/voice/health") {
+        const state = gizmoState(cfg);
+        return reply(res, 200, { gizmo: state ? state.state : "absent", rpc: Boolean(state && state.rpc) });
+      }
+      if (req.method !== "POST" || url.pathname !== "/voice") throw new Refusal(404, "POST /voice or GET /voice/health");
+      if (busy) throw new Refusal(409, "another voice turn is in progress");
+      busy = true;
+      try {
+        const type = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+        if (type !== "text/plain" && !AUDIO[type]) {
+          throw new Refusal(415, `send audio (${Object.keys(AUDIO).join(", ")}) or text/plain`);
+        }
+        const body = await readBody(req);
+        const started = Date.now();
+        const heard = type === "text/plain" ? body.toString("utf8").trim() : await hear(bin, body, AUDIO[type]);
+        if (!heard) throw new Refusal(422, "no speech was recognized");
+        const answer = await ask(cfg, VOICE_NOTE + "\n" + heard);
+        const result = { heard, reply: answer };
+        if (answer && url.searchParams.get("speak") !== "0") {
+          result.audio = { type: "audio/mp4", data: (await speak(cfg, answer)).toString("base64") };
+        }
+        log(`voice: turn heard ${heard.length} chars, answered ${answer.length} chars in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+        reply(res, 200, result);
+      } finally {
+        busy = false;
+      }
+    } catch (e) {
+      if (!(e instanceof Refusal)) log("voice: " + e.message);
+      if (!res.headersSent) reply(res, e.status || 500, { error: e.message });
+    }
+  });
+  // A turn may wait on Gizmo for the whole timeout, then on speech synthesis.
+  server.requestTimeout = cfg.timeout + 180000;
+  return server;
+}
+
+function setup(cfg) {
+  fs.mkdirSync(cfg.dir, { recursive: true, mode: 0o700 });
+  const { key, file } = bearerKey(cfg);
+  const tls = certificate(cfg);
+  return { key, keyFile: file, tls, url: `https://${cfg.bind}:${cfg.port}/voice` };
+}
+
+function main(argv) {
+  const cfg = settings();
+  const { key, keyFile, tls, url } = setup(cfg);
+  const info = { url, pin: tls.pin, certificate: tls.certFile, keyFile: keyFile || "AGORA_VOICE_KEY" };
+  if (argv.includes("--info")) {
+    process.stdout.write(JSON.stringify(info, null, 2) + "\n");
+    return;
+  }
+  const bin = transcriber(cfg);
+  const server = serve(cfg, { key, tls, bin });
+  server.listen(cfg.port, cfg.bind, () => console.error(`voice: listening at ${url} (pin ${tls.pin}, key ${info.keyFile})`));
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.close(() => process.exit(0)));
+}
+
+module.exports = { ask, privateIPv4, sameSubnet, serve, settings, setup, textOf, transcriber };
+
+if (require.main === module) {
+  try {
+    main(process.argv.slice(2));
+  } catch (e) {
+    console.error("voice: " + e.message);
+    process.exit(2);
+  }
+}
