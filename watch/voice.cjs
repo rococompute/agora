@@ -150,7 +150,7 @@ function gizmoState(cfg) {
 function ask(cfg, message) {
   const state = gizmoState(cfg);
   if (!state || state.state !== "running" || !state.rpc) {
-    throw new Refusal(503, "Gizmo isn't running in RPC mode; start it with gizmo/scripts/start");
+    throw new Refusal(503, "Gizmo isn't running in RPC mode; start it with gizmo/scripts/start --rpc");
   }
   const id = "voice-" + crypto.randomBytes(6).toString("hex");
   return new Promise((resolve, reject) => {

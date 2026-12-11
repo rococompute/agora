@@ -158,7 +158,7 @@ async function main() {
     writeThread({ rpc: false });
     r = await ask({ body: "Anyone there?" });
     assert.equal(r.status, 503);
-    assert.match(r.json.error, /gizmo\/scripts\/start/);
+    assert.match(r.json.error, /gizmo\/scripts\/start --rpc/);
     writeThread({});
 
     relay.close();
