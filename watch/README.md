@@ -3,8 +3,11 @@
 The app source is `Agora.soma`. It uses Soma Mobile's checked graph
 declaration. The host feed reads the same Agora registry as C12 and runs D3-force
 using C12's radial layout and edge avoidance. The watch draws the resulting
-positions as an unlabeled map. Hold the map for half a second to feel a tap
-and see it briefly shrink, expand, and settle. Reduce Motion keeps the map still. VoiceOver can read the graph’s node names.
+positions as an unlabeled map. Hold the map to talk to Gizmo: after half a
+second a tap and a red Listening badge show that it is recording, and lifting
+your finger sends it. Gizmo's answer plays and stays on screen until you tap
+it (see [Talk to Gizmo](#talk-to-gizmo)). VoiceOver can read the graph’s node
+names, and its Talk action starts and sends a recording.
 
 The Running agents complication counts participant workers across this Agora
 registry, including workers placed on remote runners. It uses Agora's process
@@ -23,11 +26,18 @@ From the directory containing the Agora, Soma, and C12 checkouts:
 node agora/watch/feed.cjs
 ```
 
-In a second terminal:
+In a second terminal, run the voice endpoint on loopback, which the simulator
+reaches:
 
 ```sh
-soma/_build/install/default/bin/soma watch agora/watch/Agora.soma --bundle-id org.soma.agora-watch \
-  --feed-url http://localhost:18767/graph --output /tmp/Agora.app
+AGORA_VOICE_BIND=127.0.0.1 node agora/watch/voice.cjs
+```
+
+In a third, build with `build.sh`. It passes the endpoint's URL, certificate pin
+and key to `soma watch`:
+
+```sh
+AGORA_VOICE_BIND=127.0.0.1 agora/watch/build.sh http://localhost:18767/graph --output /tmp/Agora.app
 xcrun simctl install <watch-simulator-udid> /tmp/Agora.app
 xcrun simctl launch <watch-simulator-udid> org.soma.agora-watch
 ```
@@ -59,13 +69,14 @@ without enrolling the watch itself. A paired iPhone's VPN is not a guaranteed
 route for watch requests. For a device project:
 
 ```sh
-soma/_build/install/default/bin/soma watch agora/watch/Agora.soma --bundle-id org.soma.agora-watch \
-  --feed-url "$FEED_URL" --device-project /tmp/AgoraWatch
+AGORA_VOICE_BIND=192.168.1.20 agora/watch/build.sh "$FEED_URL" --device-project /tmp/AgoraWatch
 ```
 
 Open the resulting Xcode project, select your signing team for both targets,
-and run on the paired watch. A device project contains the endpoint in both
-targets so the complication can fetch even when the watch app is closed.
+and run on the paired watch. A device project contains the feed endpoint in both
+targets so the complication can fetch even when the watch app is closed. The
+voice URL, pin and key go only into the app target. The project holds the key,
+so keep it private, and rebuild after the endpoint gets a new address or key.
 
 ## Mirror the active C12 window
 
@@ -119,9 +130,21 @@ certificate is installed on the watch. Every request also needs the bearer
 key.
 
 ```sh
-AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs --info   # URL, pin, key file
-AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs
+AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs --info      # URL, pin, key file
+AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs             # serve in this terminal
+AGORA_VOICE_BIND=192.168.1.20 node agora/watch/voice.cjs --install   # or keep it running
+node agora/watch/voice.cjs --uninstall
 ```
+
+`--install` writes and loads a per-user LaunchAgent
+(`~/Library/LaunchAgents/org.rococompute.agora-voice.plist`) that starts the
+endpoint at login with the current settings and restarts it if it exits, for
+example while Wi-Fi is not up yet. It logs to
+`~/Library/Logs/org.rococompute.agora-voice.log`. The plist names the key file
+rather than holding the key, so `--install` refuses `AGORA_VOICE_KEY`. The
+watch app is built for one address, port, certificate and key. `build.sh`
+reads them from the same settings, so build and serve with the same
+`AGORA_VOICE_*` variables.
 
 The first run creates `~/Library/Application Support/agora/voice/` (override
 with `AGORA_VOICE_DIR`) with the key (`key`, mode 0600), the certificate

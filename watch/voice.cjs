@@ -13,7 +13,7 @@ const https = require("node:https");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile, execFileSync } = require("node:child_process");
+const { execFile, execFileSync, spawnSync } = require("node:child_process");
 
 const THREAD = "gizmo";
 const MAX_BODY = 8 * 1024 * 1024;
@@ -304,7 +304,58 @@ function setup(cfg) {
   return { key, keyFile: file, tls, url: `https://${cfg.bind}:${cfg.port}/voice` };
 }
 
+// A per-user LaunchAgent keeps the endpoint running across logins and
+// restarts it after a crash or while the Wi-Fi address is not up yet.
+function agentPaths(env = process.env) {
+  const label = env.AGORA_VOICE_LABEL || "org.rococompute.agora-voice";
+  return { label, domain: `gui/${process.getuid()}`,
+    plist: path.join(os.homedir(), "Library/LaunchAgents", label + ".plist"),
+    log: path.join(os.homedir(), "Library/Logs", label + ".log") };
+}
+
+function uninstall() {
+  const agent = agentPaths();
+  const stopped = spawnSync("launchctl", ["bootout", `${agent.domain}/${agent.label}`], { stdio: "ignore" }).status === 0;
+  fs.rmSync(agent.plist, { force: true });
+  console.error(`voice: ${stopped ? "stopped and removed" : "removed"} ${agent.label}`);
+}
+
+function install(cfg) {
+  if (process.env.AGORA_VOICE_KEY) throw new Error("unset AGORA_VOICE_KEY: the LaunchAgent reads the key file so the key stays out of its plist");
+  transcriber(cfg);  // Compile now, so a broken toolchain shows here rather than in the agent's log.
+  const agent = agentPaths();
+  const env = { AGORA_VOICE_BIND: cfg.bind, AGORA_VOICE_PORT: String(cfg.port), AGORA_HOME: cfg.home,
+    AGORA_VOICE_DIR: cfg.dir, AGORA_VOICE_TIMEOUT: String(cfg.timeout / 1000), PATH: process.env.PATH || "/usr/bin:/bin" };
+  if (cfg.voice) env.AGORA_VOICE_SAY_VOICE = cfg.voice;
+  const xml = v => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const entries = Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}</string>`).join("\n");
+  fs.mkdirSync(path.dirname(agent.plist), { recursive: true });
+  fs.mkdirSync(path.dirname(agent.log), { recursive: true });
+  fs.writeFileSync(agent.plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${xml(agent.label)}</string>
+  <key>ProgramArguments</key>
+  <array><string>${xml(process.execPath)}</string><string>${xml(__filename)}</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+${entries}
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardErrorPath</key><string>${xml(agent.log)}</string>
+</dict>
+</plist>
+`);
+  spawnSync("launchctl", ["bootout", `${agent.domain}/${agent.label}`], { stdio: "ignore" });
+  execFileSync("launchctl", ["bootstrap", agent.domain, agent.plist]);
+  console.error(`voice: installed ${agent.label}; log ${agent.log}; remove with --uninstall`);
+}
+
 function main(argv) {
+  if (argv.includes("--uninstall")) return uninstall();
   const cfg = settings();
   const { key, keyFile, tls, url } = setup(cfg);
   const info = { url, pin: tls.pin, certificate: tls.certFile, keyFile: keyFile || "AGORA_VOICE_KEY" };
@@ -312,6 +363,7 @@ function main(argv) {
     process.stdout.write(JSON.stringify(info, null, 2) + "\n");
     return;
   }
+  if (argv.includes("--install")) return install(cfg);
   const bin = transcriber(cfg);
   const server = serve(cfg, { key, tls, bin });
   server.listen(cfg.port, cfg.bind, () => console.error(`voice: listening at ${url} (pin ${tls.pin}, key ${info.keyFile})`));
