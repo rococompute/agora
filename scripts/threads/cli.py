@@ -65,6 +65,8 @@ def new(args):
         raise ValueError(f"empty goal in {goal_file}")
     if args.agent != "pi" and (args.pi_provider or args.pi_model):
         raise ValueError("--pi-provider and --pi-model are for --agent pi")
+    if args.host != "auto":
+        subprocess.run([runtime.SOURCE / "scripts/compute-hvt", "--check-host", args.host], check=True)
     name = args.id or "thread-" + secrets.token_hex(5)
     dest = directory(name, existing=False)
     RUNS.mkdir(parents=True, exist_ok=True)
@@ -103,6 +105,7 @@ def new(args):
         cfg = {
             "id": name,
             "kind": "thread",
+            "targetHost": args.host,
             "agent": args.agent,
             "browser": args.browser,
             "state": "stopped",
@@ -174,6 +177,7 @@ def cli():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new")
     p.add_argument("--id")
+    p.add_argument("--host", default="auto", help="compute host ID from agora compute hosts")
     p.add_argument("--repo", type=Path, help="seed of the governed repository")
     p.add_argument("--goal", type=Path, help="default with --workspace: its GOAL.md")
     p.add_argument(

@@ -150,6 +150,12 @@ def vm(d, cfg, endpoint, inbox=None):
         elif cfg.get("sh_command"):
             args += ["-c", cfg["sh_command"]]
         env = dict(cfg.get("env") or {})
+        if not kept and provider != "sh":
+            env["AGORA_THREAD_GOAL"] = "1"
+        participant = d / "participants" / provider
+        participant.mkdir(parents=True, exist_ok=True)
+        env["AGORA_PLACEMENT_FILE"] = str(participant / "placement.json")
+        env["AGORA_TARGET_HOST"] = cfg.get("targetHost", "auto")
         if kept and provider == "pi":
             # The kept directory is Pi's home: MEMORY.md, skills/, prompts/, sessions/.
             env["KYKEON_PI_HOME"] = "/home/agent/work"

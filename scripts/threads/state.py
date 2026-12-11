@@ -146,7 +146,7 @@ def decide(directory, state, item, action, reason=""):
     finish_decision(directory, state)
 
 
-def run_ci(launcher, work, run_dir, command):
+def run_ci(launcher, work, run_dir, command, target="auto"):
     args = [
         launcher,
         "sh",
@@ -166,6 +166,7 @@ def run_ci(launcher, work, run_dir, command):
     # A guest may generate more console text than the host has RAM. Drain the
     # pipe continuously and retain a bounded diagnostic tail for the operator.
     tail = bytearray()
+    lease = Path(run_dir) / "ci-placement.json"
     deadline = time.monotonic() + 300
     with subprocess.Popen(
         args,
@@ -173,15 +174,28 @@ def run_ci(launcher, work, run_dir, command):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
-        env=dict(os.environ, KYKEON_JJ="0"),
+        env=dict(os.environ, AGORA_TARGET_HOST=target, AGORA_PLACEMENT_FILE=str(lease), KYKEON_JJ="0"),
     ) as proc:
         try:
             with selectors.DefaultSelector() as events:
                 events.register(proc.stdout, selectors.EVENT_READ)
                 while True:
                     remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not events.select(remaining):
+                    if remaining <= 0:
                         raise TimeoutError("thread CI guest timed out")
+                    started = time.monotonic()
+                    ready = events.select(min(remaining, 1))
+                    try:
+                        with lease.open() as receipt:
+                            try:
+                                fcntl.lockf(receipt, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                if json.load(receipt).get("state") == "waiting":
+                                    deadline += time.monotonic() - started
+                    except FileNotFoundError:
+                        pass
+                    if not ready:
+                        continue
                     data = os.read(proc.stdout.fileno(), 65536)
                     if not data:
                         break
@@ -222,7 +236,7 @@ def run_landing_ci(directory, number, commit, base, config):
             work.mkdir()
             repo.materialize(repo.snapshot(gitdir, commit), work)
             if config["ci"]:
-                passed, output = run_ci(config["launcher"], work, tmp, config["ci"])
+                passed, output = run_ci(config["launcher"], work, tmp, config["ci"], config.get("targetHost", "auto"))
             else:
                 passed = True
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

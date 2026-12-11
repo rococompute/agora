@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Place an Agora HVT guest on a registered host. The coordinator owns vmnet."""
+import hashlib
 import fcntl
 import json
 import os
@@ -77,19 +78,142 @@ def files_and_network(args):
     return memory, files, net, options + ['--', 'disk0'] + args[split+2:]
 
 
-def upload(stream, path):
+def chunks(stream, length):
+    while length:
+        chunk = stream.read(min(CHUNK, length))
+        if not chunk:
+            raise EOFError('short boot image')
+        yield chunk
+        length -= len(chunk)
+
+
+def digest_prefix(path, length):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in chunks(stream, length):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def upload(stream, path, offset=0, length=None):
     zipper = zlib.compressobj(1)
     with path.open('rb') as source:
-        while chunk := source.read(CHUNK):
+        source.seek(offset)
+        for chunk in chunks(source, path.stat().st_size - offset if length is None else length):
             if data := zipper.compress(chunk):
                 send(stream, b'F', data)
     send(stream, b'F', zipper.flush())
     send(stream, b'E')
 
 
-def download(stream, path, size):
+def prefixes(files, scratch):
+    # Native archives identify both inodes and the exact immutable boundary.
+    # Never infer public content from the name of a file in a guest workspace.
+    result = [[files[0].name, files[0].stat().st_size]]
+    for path in files[1:]:
+        name, length = '', 0
+        if path == scratch / 'agent.tar' and (scratch / 'agent-base.json').is_file():
+            name, length = json.loads((scratch / 'agent-base.json').read_text())
+        elif raw := os.environ.get('SOLO5_HVT_BLOCK_PREFIX_ID'):
+            prefix = os.environ.get('SOLO5_HVT_BLOCK_PREFIX')
+            if prefix:
+                try:
+                    p, r = Path(prefix).stat(), path.stat()
+                    fields = [p.st_dev,p.st_ino,p.st_size,*divmod(p.st_mtime_ns,10**9),
+                              *divmod(p.st_ctime_ns,10**9),r.st_dev,r.st_ino,r.st_size,
+                              *divmod(r.st_mtime_ns,10**9)]
+                    if list(map(int, raw.split())) == fields:
+                        length = p.st_size
+                except (OSError, ValueError):
+                    pass
+        result.append([name, length])
+    return [[name, n, digest_prefix(path, n) if n else ''] for path, (name, n) in zip(files, result)]
+
+
+def receive_cached(inp, out, where, tender, sizes):
+    kind, data = receive(inp)
+    if kind != b'P':
+        raise ValueError('missing image cache request')
+    parts = json.loads(data)
+    if len(parts) != len(sizes):
+        raise ValueError('wrong number of image prefixes')
+    cache = Path(tender).parent / 'image-cache'
+    cache.mkdir(mode=0o700, exist_ok=True)
+    needed = []
+    available = shutil.disk_usage(where).free - sum(sizes)
+    for i, ((name, n, digest), size) in enumerate(zip(parts, sizes)):
+        if not isinstance(n, int) or not 0 <= n <= size or (n and not re.fullmatch('[0-9a-f]{64}', digest)):
+            raise ValueError('invalid image prefix')
+        if not n:
+            continue
+        blob = cache / digest
+        if blob.is_file() and blob.stat().st_size == n and digest_prefix(blob, n) == digest:
+            continue
+        available -= n
+        if available < 0:
+            send(out, b'B')
+            return False
+        # A runner can import its preinstalled clean images on first use.
+        if re.fullmatch(r'[A-Za-z0-9_-]+\.(?:tar|hvt)', name):
+            seed = Path(tender).parent / 'images' / name
+            if seed.is_file() and seed.stat().st_size >= n:
+                candidate = where / ('seed' + str(i))
+                with seed.open('rb') as src, candidate.open('xb') as dest:
+                    for chunk in chunks(src, n):
+                        dest.write(chunk)
+                if digest_prefix(candidate, n) == digest:
+                    candidate.replace(blob)
+                    continue
+                candidate.unlink()
+        needed.append(i)
+    send(out, b'Q', json.dumps(needed).encode())
+    for i, ((_, n, digest), size) in enumerate(zip(parts, sizes)):
+        target = where / ('disk' + str(i))
+        if n:
+            blob = cache / digest
+            if i in needed:
+                candidate = where / ('incoming' + str(i))
+                download(inp, candidate, n)
+                if digest_prefix(candidate, n) != digest:
+                    raise ValueError('boot image checksum mismatch')
+                candidate.replace(blob)
+            shutil.copyfile(blob, target)
+        else:
+            target.touch(mode=0o600)
+        if size > n:
+            download(inp, target, size - n, append=True)
+    return True
+
+
+def send_cached(inp, out, files, parts):
+    send(out, b'P', json.dumps(parts).encode())
+    kind, data = receive(inp)
+    if kind == b'B':
+        return False
+    if kind != b'Q':
+        raise ValueError('missing cache response')
+    needed = json.loads(data)
+    if not isinstance(needed, list) or any(type(i) is not int or not 0 <= i < len(files) for i in needed):
+        raise ValueError('invalid cache response')
+    reused = sent = 0
+    for i, (path, (_, n, _)) in enumerate(zip(files, parts)):
+        if i in needed:
+            upload(out, path, length=n)
+            sent += n
+        else:
+            reused += n
+        tail = path.stat().st_size - n
+        if tail:
+            upload(out, path, offset=n, length=tail)
+            sent += tail
+    print(f'Agora: boot image cache reused {reused} bytes; transferred {sent} bytes before compression',
+          file=sys.stderr, flush=True)
+    return True
+
+
+def download(stream, path, size, append=False):
     decoder = zlib.decompressobj()
-    with path.open('xb') as dest:
+    with path.open('ab' if append else 'xb') as dest:
         while True:
             kind, data = receive(stream)
             if kind == b'E' and decoder.eof and size == 0:
@@ -149,13 +273,18 @@ def serve(tender):
                 sum(sizes) > shutil.disk_usage(where).free):
             send(out, b'B')
             return
-        send(out, b'A')
+        caching = manifest.get('imageCache') == 1
+        send(out, b'A', b'cache-v1' if caching else b'')
         kind, data = receive(inp)
         if kind != b'C':
             raise ValueError('missing launch arguments')
         args = json.loads(data)
-        for i, size in enumerate(sizes):
-            download(inp, Path(where)/('disk' + str(i)), size)
+        if caching:
+            if not receive_cached(inp, out, Path(where), tender, sizes):
+                return
+        else:
+            for i, size in enumerate(sizes):
+                download(inp, Path(where)/('disk' + str(i)), size)
         wire, guest = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with wire, guest:
             split = args.index('--')
@@ -241,51 +370,133 @@ def placement_lease(value):
         raise
 
 
-def place(args):
-    home = Path(os.environ.get('AGORA_HOME', Path(__file__).resolve().parents[1]/'.agora'))
-    config = json.loads((home/'compute.json').read_text())
-    local = config['local']
-    if '--' not in args:
-        os.execv(local, [local, *args])
-    requirement = next((int(a[6:]) for a in args[:args.index('--')] if a.startswith('--mem=')), 512)
-    try:
-        memory, files, net, forwarded = files_and_network(args)
-    except ValueError:
-        os.execv(local, [local, *args])
-    sizes = [p.stat().st_size for p in files]
-    with files[0].open('rb') as image:
+MACHINES = {183: 'aarch64', 62: 'x86_64'}
+
+
+def configured_hosts(config):
+    hosts = {'local': {'architecture': os.uname().machine.replace('arm64', 'aarch64')}}
+    for runner in config.get('runners', []):
+        name = runner.get('id', runner['ssh'])
+        if name in hosts or name == 'auto':
+            raise SystemExit(f'duplicate or reserved compute host: {name}')
+        hosts[name] = runner
+    return hosts
+
+
+def image_architecture(path):
+    with path.open('rb') as image:
         header = image.read(64)
         if len(header) != 64 or header[:6] != b'\x7fELF\x02\x01':
-            os.execv(local, [local, *args])
+            return None, 0
         image.seek(int.from_bytes(header[32:40], 'little'))
         count = int.from_bytes(header[56:58], 'little')
         if int.from_bytes(header[54:56], 'little') != 56 or not 0 < count < 1024:
-            os.execv(local, [local, *args])
+            return None, 0
         segments = [struct.unpack('<IIQQQQQQ', exact(image, 56)) for _ in range(count)]
-        alignment = min((segment[-1] for segment in segments if segment[0] == 1), default=0)
-    machines = {183: 'aarch64', 62: 'x86_64'}
-    machine = machines.get(int.from_bytes(header[18:20], 'little'))
-    if not alignment or not machine:
+    return MACHINES.get(int.from_bytes(header[18:20], 'little')), min(
+        (segment[-1] for segment in segments if segment[0] == 1), default=0)
+
+
+def place(args):
+    home = Path(os.environ.get('AGORA_HOME', Path(__file__).resolve().parents[1]/'.agora'))
+    path = home/'compute.json'
+    config = json.loads(path.read_text()) if path.is_file() else {}
+    hosts = configured_hosts(config)
+    if args == ['--hosts']:
+        print(json.dumps([dict(id=k, architecture=v.get('architecture')) for k,v in hosts.items()]))
+        return 0
+    if args[:1] == ['--check-host']:
+        if len(args) != 2 or args[1] not in hosts:
+            raise SystemExit('unknown compute host; run agora compute hosts')
+        return 0
+    target = os.environ.get('AGORA_TARGET_HOST', 'auto')
+    order = list(hosts)
+    if target in hosts:
+        order.remove(target)
+        order.insert(0, target)
+    local = config['local']
+    if '--' not in args:
         os.execv(local, [local, *args])
+    def run_local_guest():
+        options = args[:args.index('--')]
+        memory = next((int(opt[6:]) for opt in options if re.fullmatch(r'--mem=\d+', opt)), 512)
+        if capacity(local) < memory:
+            print(f'Agora: waiting for local host with {memory} MiB free', file=sys.stderr, flush=True)
+            lease = placement_lease({'state': 'waiting'})
+            while capacity(local) < memory:
+                time.sleep(3)
+            if lease:
+                lease.close()
+        os.execv(local, [local, *args])
+
+    try:
+        memory, files, net, forwarded = files_and_network(args)
+    except ValueError:
+        run_local_guest()
+    machine, alignment = image_architecture(files[0])
+    if not alignment or not machine:
+        run_local_guest()
+    native = (args, memory, files, net, forwarded, machine, alignment)
+    variants = {} if os.environ.get("KYKEON_NATIVE_PROFILE_MISSING") else {machine: native}
+    with tempfile.TemporaryDirectory(prefix='agora-placement-') as scratch:
+        return place_images(order, hosts, local, variants, native, Path(scratch))
+
+
+def place_images(order, hosts, local, variants, native, scratch):
     announced = False
     queued = None
     while True:
-        if capacity(local) >= requirement:
-            placement(socket.gethostname(), memory)
-            os.execv(local, [local, *args])
-        if not announced:
-            queued = placement_lease({'state': 'waiting'})
-        for host in config['runners']:
+        for name in order:
+            host = hosts[name]
+            wanted = host.get('architecture') or native[5]
+            if wanted not in variants:
+                helper = os.environ.get('KYKEON_THREAD_VARIANT')
+                if not helper or wanted != 'x86_64':
+                    continue
+                result = subprocess.run([sys.executable, helper, str(scratch)], input=json.dumps(native[0]),
+                                        stdout=subprocess.PIPE, text=True)
+                if result.returncode == 3:  # No compatible profile installed yet.
+                    continue
+                result.check_returncode()
+                launch = json.loads(result.stdout)
+                memory, files, net, forwarded = files_and_network(launch)
+                machine, alignment = image_architecture(files[0])
+                if machine != wanted or not alignment:
+                    raise ValueError('thread image architecture differs from requested host')
+                variants[wanted] = (launch, memory, files, net, forwarded, machine, alignment)
+            args, memory, files, net, forwarded, machine, alignment = variants[wanted]
+            sizes = [p.stat().st_size for p in files]
+            if name == 'local':
+                try:
+                    available = capacity(local)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if available >= memory:
+                    placement(socket.gethostname(), memory)
+                    lease = placement_lease({'local': True})
+                    if lease:
+                        os.set_inheritable(lease.fileno(), True)
+                    # Keep per-run images alive until the local tender has exited.
+                    if variants[wanted] is not native:
+                        return subprocess.call([local, *args], pass_fds=(() if net is None else (net,)))
+                    shutil.rmtree(scratch)
+                    os.execv(local, [local, *args])
+                continue
+            if not announced and queued is None:
+                queued = placement_lease({'state': 'waiting'})
             command = shlex.join([host['receiver'], '--receive', host['tender']])
-            with subprocess.Popen(['tailscale','ssh',host['ssh'],command], stdin=subprocess.PIPE,
+            transport = (['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6',
+                          '-o', 'StrictHostKeyChecking=yes', '-p', str(host['ssh_port'])]
+                         if 'ssh_port' in host else ['tailscale', 'ssh'])
+            with subprocess.Popen([*transport, host['ssh'], command], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, start_new_session=True) as ssh:
                 kind = None
                 lease = None
                 try:
-                    send(ssh.stdin, b'M', json.dumps(dict(version=1, memory=memory, sizes=sizes, machine=machine, alignment=alignment)).encode())
+                    send(ssh.stdin, b'M', json.dumps(dict(version=1, imageCache=1, memory=memory, sizes=sizes, machine=machine, alignment=alignment)).encode())
                     if not select.select([ssh.stdout], [], [], 8)[0]:
                         continue
-                    kind, _ = receive(ssh.stdout)
+                    kind, capability = receive(ssh.stdout)
                     if kind == b'B':
                         ssh.wait(timeout=10)
                         continue
@@ -293,8 +504,12 @@ def place(args):
                         raise ValueError('invalid placement acknowledgement')
                     placement(host['ssh'], memory)
                     send(ssh.stdin, b'C', json.dumps(forwarded).encode())
-                    for path in files:
-                        upload(ssh.stdin, path)
+                    if capability == b'cache-v1':
+                        if not send_cached(ssh.stdout, ssh.stdin, files, prefixes(files, scratch)):
+                            continue
+                    else:
+                        for path in files:
+                            upload(ssh.stdin, path)
                     threading.Thread(target=upstream, args=(ssh.stdin,net), daemon=True).start()
                     while True:
                         k, data = receive(ssh.stdout)
@@ -328,8 +543,13 @@ def place(args):
                         os.killpg(ssh.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+                    except PermissionError:
+                        if ssh.poll() is None:
+                            raise
         if not announced:
-            print(f'Agora: waiting for a host with {memory} MiB free', file=sys.stderr, flush=True)
+            if queued is None:
+                queued = placement_lease({'state': 'waiting'})
+            print(f'Agora: waiting for a compatible host with {memory} MiB free', file=sys.stderr, flush=True)
             announced = True
         time.sleep(3)
 
