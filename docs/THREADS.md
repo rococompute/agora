@@ -334,3 +334,72 @@ checkboxes. Differences from a market:
   weight, and may be where threads and markets meet.
 - **Handoff.** An Amp-style handoff (start a fresh thread seeded with this
   one's plan and a summary) could be `agora thread fork ID`.
+
+## Named Pi conversations
+
+Create each thread with its own kept workspace, then enable the relay when starting it.
+
+```sh
+agora thread new --id notes --agent pi --workspace /absolute/path/to/notes
+agora thread start notes --rpc
+agora thread rpc notes
+```
+
+The workspace supplies a nonempty `GOAL.md` for the system prompt. The local client reads and writes Pi JSONL. Send `{"type":"get_messages","id":"history"}` on reconnect to read that running session’s history. Each thread has a separate socket in its private runtime directory. Clients attached to the same socket share that thread’s events. A relay grants chat access. The coordinator’s lease still governs ordinary orchestrator commands.
+
+## Delegated work
+
+The host configures grants in `$AGORA_HOME/delegation.json`. A named repository is a sibling checkout accepted by Agora’s ordinary thread launcher. Example:
+
+```json
+{
+  "guest:notes": {
+    "repositories": ["homebrew-c11"],
+    "workers": {"research":"pi", "coding":"codex"},
+    "concurrency": 1,
+    "self_merge": false
+  }
+}
+```
+
+Inside that guest, run:
+
+```sh
+agora work submit inspect-cask homebrew-c11 research "Identify the cask file."
+agora work status inspect-cask
+```
+
+The thread inbox authenticates the requester. A new generation of a deleted thread has its own request namespace. Requests, worker identities, terminal summaries and lifecycle events are recorded in `$AGORA_HOME/delegation.sqlite`. Reuse an ID with the same payload to recover its original worker. Excess jobs wait in the queue. Maintenance rechecks grants before starting a queued job. Research workers can read and run tools in their guest and cannot land changes. Coding workers inherit the configured merge policy for their own governed repository.
+
+## Optional SMTP transport
+
+Route authenticated submissions from an existing mail server to `scripts/delegation-mail submit --principal NAME`, with the RFC 5322 message on stdin and the coordinator’s `AGORA_HOME` in the environment. Bind NAME to the server-verified account in the transport configuration. Create a `mail:NAME` grant with the same fields as a guest grant and an additional `address` for replies. The adapter obtains the reply address from that grant. The message needs one Message-ID and a single JSON body:
+
+```json
+{"id":"inspect-cask","repository":"homebrew-c11","capability":"research","goal":"Identify the cask file."}
+```
+
+Run `scripts/delegation-mail deliver` under the local service manager for periodic delivery through the system sendmail queue, or use `drain` for one pass. Both accept `--sendmail PATH`. Acceptance, worker start and terminal outcome each produce a separate message with the original Message-ID in In-Reply-To. A mail queue failure leaves the event pending. Delivery is at least once across a crash after handoff, with a stable Message-ID per event for downstream deduplication. Duplicate submissions create one job.
+
+### Email conversations with named Pi sessions
+
+Configure the coordinator's `$AGORA_HOME/pi-mail.json` with envelope addresses, named Pi workspace threads and authenticated MTA accounts. Each sender maps to its authorized return address. A sender needs no delegation grant to correspond with Pi.
+
+```json
+{
+  "research@example.org": {
+    "thread": "research",
+    "senders": {"alice": "alice@example.org"}
+  }
+}
+```
+
+Route this mailbox through the existing local MTA transport. Pass the server-authenticated account and original envelope recipient as separate arguments, with the original message on stdin:
+
+```sh
+scripts/delegation-mail submit --principal alice --recipient research@example.org
+```
+
+Submission accepts a plain-text body (including a plain-text MIME alternative), a Message-ID and up to 64 KiB of mail. Success means the host committed the turn to SQLite. The target can be stopped. Start the named workspace with `agora thread start research --rpc`, or restart it in RPC mode after first enabling its mailbox. The running guest picks up the oldest pending message when idle. While Pi owns an email turn, interactive clients can read its stream and retry new prompts after the turn finishes. The mail body enters the conversation as text, including bodies beginning with a slash. Tools and delegation remain governed by the recipient thread's configuration.
+
+Run `scripts/delegation-mail deliver` under the service manager for outbound mail, or run `drain` once. The reply uses the configured return address, the recipient mailbox as From, and the incoming thread's References and Message-ID. A duplicate delivery to the same mailbox by the same account reuses its turn. The queue and Pi session checkpoints survive a restart. Recreating a thread with the same name does not inherit its predecessor's queued mail. SMTP handoff is at least once if the adapter crashes after sendmail accepts a reply but before SQLite records success. Retries use the saved reply and identical outbound Message-ID.

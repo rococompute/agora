@@ -15,6 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import delegation
+import gizmo_rpc
 import orchestrate
 import plan
 import repository
@@ -90,7 +92,9 @@ def new(args):
             repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
         atomic(tmp / "GOAL.md", goal + "\n")
         kept_plan = work / "PLAN.md" if work else None
-        if kept_plan and kept_plan.is_file():
+        if args.orchestrator and args.agent == "pi":
+            atomic(tmp / "SYSTEM.md", goal + "\n")
+        elif kept_plan and kept_plan.is_file():
             plan.parse(kept_plan.read_text())  # refuse a plan the command can't edit
             atomic(tmp / "PLAN.md", kept_plan.read_text())
         else:
@@ -104,6 +108,7 @@ def new(args):
                 env["KYKEON_PI_MODEL"] = args.pi_model or os.environ["KYKEON_PI_MODEL"]
         cfg = {
             "id": name,
+            "createdAt": time.time(),
             "kind": "thread",
             "targetHost": args.host,
             "agent": args.agent,
@@ -127,6 +132,9 @@ def new(args):
                 / "scripts/agent.sh"
             ),
         }
+        if getattr(args, "delegated_worker", None):
+            cfg["delegatedWorker"] = args.delegated_worker
+            cfg["workerCapability"] = args.worker_capability
         atomic(tmp / "thread.json", json.dumps(cfg))
         if dest.exists():
             raise ValueError("runtime id already exists")
@@ -181,7 +189,7 @@ def cli():
     p.add_argument("--repo", type=Path, help="seed of the governed repository")
     p.add_argument("--goal", type=Path, help="default with --workspace: its GOAL.md")
     p.add_argument(
-        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "sh"]
+        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "mini-soma-agent", "sh"]
     )
     p.add_argument(
         "--workspace",
@@ -205,6 +213,7 @@ def cli():
         "stop",
         "teardown",
         "attach",
+        "rpc",
         "watch",
         "panel",
         "plan",
@@ -216,6 +225,8 @@ def cli():
     ):
         p = sub.add_parser(name)
         p.add_argument("id")
+        if name == "start":
+            p.add_argument("--rpc", action="store_true", help="enable chat RPC for this Pi workspace")
         if name == "plan":
             p.add_argument("--edit", action="store_true")
         if name == "pending":
@@ -234,6 +245,7 @@ def cli():
             return new(args)
     if args.cmd == "_maintain":
         with lifecycle():
+            delegation.maintain(sys.modules[__name__])
             for d, s in all_threads():
                 if s["state"] == "running":
                     runtime.launch(d)
@@ -261,6 +273,8 @@ def operate(args):
         wait_stopped(d)
     if args.cmd == "_serve":
         return runtime.serve(d)
+    if args.cmd == "rpc":
+        return gizmo_rpc.attach(d)
     if args.cmd in ("attach", "watch"):
         return runtime.attach(d, args.cmd == "attach")
     if args.cmd == "panel":
@@ -270,6 +284,8 @@ def operate(args):
         )
     if args.cmd == "plan":
         with locked(d) as state:
+            if (d / "SYSTEM.md").exists():
+                raise ValueError("interactive Pi conversations have no plan")
             base = (d / "PLAN.md").read_text()
             if not args.edit:
                 print(base, end="")
@@ -289,6 +305,17 @@ def operate(args):
         return
     with locked(d) as state:
         if args.cmd == "start":
+            if args.rpc and not gizmo_rpc.authorized(d, state):
+                raise ValueError("RPC requires a named Pi workspace")
+            if state["state"] == "running" and args.rpc and not state.get("rpc"):
+                raise ValueError("stop the thread before switching its UI to RPC")
+            if state["state"] != "running":
+                state["rpc"] = args.rpc
+            if state["state"] != "running" and (state.get("orchestrator") or args.rpc) and state["agent"] == "pi":
+                if not (d / "SYSTEM.md").exists():
+                    atomic(d / "SYSTEM.md", (d / "GOAL.md").read_text())
+                if (d / "PLAN.md").exists():
+                    (d / "PLAN.md").rename(d / "previous-plan.md")
             state["state"] = "running"
         if args.cmd in ("stop", "teardown") and state["state"] != "finished":
             state["state"] = "stopped"
@@ -333,11 +360,12 @@ def operate(args):
         wait_stopped(d)
         if args.cmd == "teardown":
             cfg = json.loads((d / "thread.json").read_text())
-            if cfg.get("workspace") and Path(cfg["workspace"]).is_dir():
+            if cfg.get("workspace") and Path(cfg["workspace"]).is_dir() and (d / "PLAN.md").is_file():
                 # The plan is part of what a kept workspace keeps.
                 shutil.copyfile(d / "PLAN.md", Path(cfg["workspace"]) / "PLAN.md")
             if cfg.get("orchestrator"):
                 orchestrate.release(d.name)
+            delegation.before_remove(ROOT, d)
             shutil.rmtree(d)
 
 

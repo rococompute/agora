@@ -94,7 +94,7 @@ class Kept:
 
     def __init__(self, root, plan, sources=None):
         self.root = Path(root)
-        self.plan = Path(plan)
+        self.plan = Path(plan) if plan is not None else None
         self.sources = sources
         self.lock = threading.Lock()
         self.base = {}
@@ -167,8 +167,10 @@ class Kept:
             for name in list(files):
                 if name.split("/")[0] in HOST_ONLY:
                     del files[name]
-            if self.plan.is_file():
+            if self.plan is not None and self.plan.is_file():
                 files["PLAN.md"] = (0o644, self.plan.read_bytes())
+            if self.plan is None:
+                files.pop("PLAN.md", None)
             self.base = {
                 n: digest(e) for n, e in files.items() if not host_only(n)
             }
@@ -215,7 +217,7 @@ class Kept:
             # What the guest holds now: a file it lost a conflict over is
             # unchanged from here on, so a later checkpoint leaves the host's.
             self.base = {n: digest(e) for n, e in guest.items()}
-            if self.plan.is_file():
+            if self.plan is not None and self.plan.is_file():
                 self.write("PLAN.md", (0o644, self.plan.read_bytes()))
             return conflicts
 

@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Local submission/delivery adapter for an authenticated MTA transport."""
+import argparse
+import email.policy
+from email.message import EmailMessage
+from email.parser import BytesParser
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "threads"))
+import delegation
+import pi_mail
+
+def submit(root, principal, stream, recipient=None):
+    raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("message exceeds 64 KiB")
+    message = BytesParser(policy=email.policy.default).parsebytes(raw)
+    mid = str(message.get("Message-ID", ""))
+    if not re.fullmatch(r"<[^\s<>]{1,240}>", mid) or len(message.get_all("Message-ID", [])) != 1:
+        raise ValueError("expected one Message-ID")
+    if recipient is not None:
+        return pi_mail.submit(root, principal, recipient, message, mid)
+    if message.get_content_type() not in ("text/plain", "application/json"):
+        raise ValueError("expected a single JSON body")
+    body = json.loads(message.get_payload(decode=True))
+    owner = "mail:" + principal
+    recipient = delegation.policy(root, owner)["address"]
+    if not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+",recipient):
+        raise ValueError("invalid configured return address")
+    args = ["submit", *(body[k] for k in ("id","repository","capability","goal"))]
+    if not all(isinstance(a,str) for a in args):
+        raise ValueError("expected string request fields")
+    return delegation.request(root, owner, owner, args, mail=(mid,recipient))
+
+def drain(root, sendmail):
+    # Serialize delivery without holding the work queue's database lock across SMTP.
+    with (root / "delegation-mail.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        delivery_error = None
+        try:
+            pi_mail.deliver(root, sendmail)
+        except (OSError, subprocess.SubprocessError) as exc:
+            delivery_error = exc
+        with delegation.transaction(root) as db:
+            rows = db.execute("""SELECT e.*,m.message,m.address,j.request FROM events e
+                JOIN mail m USING(worker) JOIN jobs j USING(worker)
+                LEFT JOIN delivered d ON d.worker=e.worker AND d.kind=e.kind
+                WHERE d.kind IS NULL ORDER BY e.rowid""").fetchall()
+        for row in rows:
+            message = EmailMessage()
+            message["To"] = row["address"]
+            message["From"] = "agora@localhost"
+            message["Message-ID"] = f"<{row['worker']}.{row['kind']}@agora.localhost>"
+            message["In-Reply-To"] = message["References"] = row["message"]
+            message["Subject"] = f"Agora {row['request']} {row['kind']}"
+            message.set_content(json.dumps(dict(request=row["request"],worker=row["worker"],
+                                                event=row["kind"],detail=row["detail"])))
+            try:
+                subprocess.run([sendmail, "-i", "--", row["address"]],input=message.as_bytes(),check=True,timeout=30)
+            except (OSError, subprocess.SubprocessError) as exc:
+                delivery_error = exc
+                continue
+            with delegation.transaction(root) as db:
+                db.execute("INSERT INTO delivered VALUES(?,?)",(row["worker"],row["kind"]))
+
+        if delivery_error:
+            raise delivery_error
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command",required=True)
+    submission = commands.add_parser("submit")
+    submission.add_argument("--recipient", help="Pi mailbox from the trusted envelope recipient")
+    submission.add_argument("--principal",required=True,help="identity authenticated by the MTA")
+    for mode in ("drain", "deliver"):
+        commands.add_parser(mode).add_argument("--sendmail", default="/usr/sbin/sendmail")
+    args = parser.parse_args()
+    root = Path(os.environ["AGORA_HOME"]).resolve()
+    if args.command == "submit":
+        try:
+            print(json.dumps(submit(root,args.principal,sys.stdin.buffer,args.recipient)))
+        except (ValueError,KeyError,TypeError,LookupError) as e:
+            sys.exit(f"invalid submission: {e}")
+        if args.recipient is None:
+            subprocess.run([Path(__file__).resolve().parents[1]/"agora","service","ensure"],check=True)
+    elif args.command == "drain":
+        drain(root, args.sendmail)
+    else:
+        while True:
+            try:
+                drain(root, args.sendmail)
+            except (subprocess.SubprocessError, OSError) as e:
+                print(f"mail delivery deferred: {e}", file=sys.stderr, flush=True)
+            time.sleep(30)

@@ -34,6 +34,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import delegation
+
 ROOT = Path(os.environ.get("AGORA_HOME", ".agora")).resolve()
 SOURCE = Path(__file__).resolve().parents[2]
 LEASE = ROOT / "group" / "orchestrator.json"
@@ -150,6 +152,19 @@ class Refused(ValueError):
 
 def handle(thread, request):
     """Run one guest request. Returns {"status", "output"}."""
+    args = request.get("args")
+    if isinstance(args, list) and args[:1] == ["work"] and all(isinstance(a,str) for a in args):
+        state = json.loads((ROOT / "runtime" / thread / "thread.json").read_text())
+        if "createdAt" not in state:
+            # Older thread registries predate creation timestamps. Its runtime
+            # token file is replaced on boot; the directory survives restarts.
+            born = (ROOT / "runtime" / thread).stat()
+            generation = f"{born.st_dev}-{born.st_ino}-{getattr(born, 'st_birthtime', '')}"
+        else:
+            generation = str(state["createdAt"])
+        owner = "guest:" + thread + ":" + generation
+        outcome = delegation.request(ROOT, "guest:" + thread, owner, args[1:])
+        return {"status": 0, "output": json.dumps(outcome) + "\n"}
     held = lease()
     if not held or held["thread"] != thread:
         raise Refused("this thread is not the agora's orchestrator")

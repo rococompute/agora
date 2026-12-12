@@ -18,7 +18,9 @@ import time
 import tty
 from pathlib import Path
 
+import gizmo_rpc
 import keep
+import pi_mail
 import repository
 from inbox import Inbox, Keyboard
 from state import atomic, locked
@@ -75,7 +77,8 @@ def serve(d):
     keyboard = Keyboard(d, inbox)
     servers = [inbox, keyboard]
     if cfg.get("workspace"):
-        inbox.kept = keep.Kept(cfg["workspace"], d / "PLAN.md", sources=SOURCE.parent)
+        plan = None if (d / "SYSTEM.md").is_file() else d / "PLAN.md"
+        inbox.kept = keep.Kept(cfg["workspace"], plan, sources=SOURCE.parent)
         inbox.backend = keep.Backend(inbox.kept, gateway)
         servers.append(inbox.backend)
     for server in servers:
@@ -97,6 +100,11 @@ def serve(d):
                 for ref in set(refs.splitlines()) - pending:
                     repository.git(d / "repo", "update-ref", "-d", ref)
         while json.loads((d / "thread.json").read_text())["state"] == "running":
+            if cfg.get("rpc") and not gizmo_rpc.active(d):
+                with locked(d) as state:
+                    if state["state"] == "running":
+                        state["state"] = "stopped"
+                break
             atomic(d / "token", inbox.new_session() + "\n")
             vm(d, cfg, gateway + ":" + str(inbox.server_port), inbox)
             for _ in range(12):
@@ -123,8 +131,8 @@ def vm(d, cfg, endpoint, inbox=None):
         cache = stage / "overlay/home/agent/.thread"
         cache.mkdir(parents=True)
         if kept:
-            text = (d / "PLAN.md").read_text()
-            (cache / "plan").write_text(text)
+            if kept.plan is not None:
+                shutil.copyfile(kept.plan, cache / "plan")
             workspace = [
                 "--workspace-backend",
                 cfg["gateway"] + ":" + str(inbox.backend.server_address[1]),
@@ -141,9 +149,17 @@ def vm(d, cfg, endpoint, inbox=None):
             "grok": [],
             "muse": ["--yolo"],
             "pi": [],
+            "mini-soma-agent": [],
             "sh": [],
         }[provider]
-        if provider != "sh":
+        if kept and (d / "SYSTEM.md").is_file():
+            prompt = stage / "overlay/etc/kykeon/gizmo-system.md"
+            prompt.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(d / "SYSTEM.md", prompt)
+            args += ["--system-prompt", "/etc/kykeon/gizmo-system.md"]
+            if (kept.root / "INSTRUCTIONS.md").is_file():
+                args += ["--append-system-prompt", "/home/agent/work/INSTRUCTIONS.md"]
+        elif provider != "sh":
             args += [
                 "Read INSTRUCTIONS.md and GOAL.md, then run plan and continue the thread."
             ]
@@ -190,6 +206,15 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
     # Keep just the one session on a private tmux socket. Operator keys use
     # the inbox, so tmux bindings and the host shell never receive them.
     browser_args = []
+    if cfg.get("rpc"):
+        if not gizmo_rpc.active(d):
+            raise ValueError("RPC requires a running Pi workspace")
+        if pi_mail.enabled(d.parent.parent, d.name):
+            ext = stage / "overlay/etc/agora-mail.mjs"
+            ext.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).with_name("pi-mail.mjs"), ext)
+            args = ["-e", "/etc/agora-mail.mjs", *pi_mail.recover(d.parent.parent, cfg, inbox.kept), *args]
+        args = ["--mode", "rpc", *args]
     if cfg.get("browser"):
         viewers = d / "participants" / provider / "browsers"
         browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
@@ -203,6 +228,7 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
         "--rootfs-dir",
         str(stage / "overlay"),
         *browser_args,
+        *(["--gizmo-rpc"] if cfg.get("rpc") else []),
         "--thread-inbox",
         endpoint,
         "--thread-token-file",
@@ -274,7 +300,13 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
             break
         time.sleep(0.3)
     if getattr(inbox, "kept", None) and alive():
-        quit_agent(inbox, alive, provider)
+        if cfg.get("rpc"):
+            # The relay closes Pi stdin on stop; let the guest save its workspace.
+            deadline = time.monotonic() + 45
+            while alive() and time.monotonic() < deadline:
+                time.sleep(0.2)
+        else:
+            quit_agent(inbox, alive, provider)
     stop_vm(d)
 
 

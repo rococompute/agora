@@ -10,6 +10,9 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import threading
+import pi_mail
+import gizmo_rpc
 import orchestrate
 import repository
 from plan import line, parse
@@ -27,6 +30,8 @@ class Inbox(ThreadingHTTPServer):
     def __init__(self, directory, gateway="127.0.0.1"):
         self.directory = directory
         self.gateway = gateway
+        self.rpc_lock = threading.Lock()
+        self.mail_lock = threading.Lock()
         self.session = None
         self.ci_threads = []
         self.kept = None  # keep.Kept when the thread keeps its workspace
@@ -50,7 +55,9 @@ class Inbox(ThreadingHTTPServer):
 
     def new_session(self):
         token = secrets.token_hex(32)
-        self.session = (token, queue.Queue(maxsize=128))
+        with self.mail_lock:
+            self.mail_busy = False
+            self.session = (token, queue.Queue(maxsize=128))
         return token
 
 
@@ -88,6 +95,8 @@ class Request(BaseHTTPRequestHandler):
                 ("Bearer " + session[0]).encode(),
             ):
                 return self.reply(403, {"error": "invalid thread token"})
+            if self.command == "POST" and self.path == "/gizmo-rpc":
+                return gizmo_rpc.serve(self, session)
             size = int(self.headers.get("Content-Length", "0"))
             # A kept workspace's save carries up to 48 MiB of files as base64.
             if not 0 <= size <= 80 * 1024 * 1024:
@@ -95,6 +104,20 @@ class Request(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size)) if size else {}
             d = self.server.directory
             route = (self.command, self.path)
+            if self.command == "POST" and self.path.startswith("/pi-mail/"):
+                if not gizmo_rpc.active(d) or not pi_mail.enabled(d.parent.parent, d.name):
+                    raise ValueError("Pi mail is disabled for this thread")
+                with self.server.mail_lock:
+                    if self.server.session is not session:
+                        return self.reply(403, {"error": "expired thread token"})
+                    cfg = json.loads((d / "thread.json").read_text())
+                    op = self.path.removeprefix("/pi-mail/")
+                    result = pi_mail.runtime(d.parent.parent, cfg, op, data)
+                    if op == "next":
+                        self.server.mail_busy = bool(result)
+                    elif op == "finish":
+                        self.server.mail_busy = False
+                return self.reply(200, result)
             if route == ("GET", "/input"):
                 try:
                     raw = session[1].get(timeout=input_wait)
@@ -154,6 +177,8 @@ class Request(BaseHTTPRequestHandler):
                     "this thread has no repository to land in; its workspace is kept "
                     "instead: run save"
                 )
+            if route[1] in ("/plan", "/done") and (d / "SYSTEM.md").is_file():
+                raise ValueError("interactive Pi conversations have no plan")
             if route == ("POST", "/land"):
                 return self.reply(200, submit(d, data, self.server.schedule_ci))
             with locked(d) as state:
