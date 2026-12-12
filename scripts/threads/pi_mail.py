@@ -236,12 +236,14 @@ def recover(root, cfg, kept):
     return ["--session", "/home/agent/work/" + name]
 
 
-def deliver(root, sendmail):
+def deliver(root, sendmail, routed=None):
     with store(root) as db:
         rows = db.execute("SELECT * FROM pi_mail WHERE answer IS NOT NULL AND delivered=0 ORDER BY rowid").fetchall()
         outgoing = db.execute("SELECT * FROM pi_outgoing WHERE status='queued' ORDER BY rowid").fetchall()
     failure = None
     for row in outgoing:
+        if routed and not routed(row["sender"], row["recipient"]):
+            continue
         message = EmailMessage()
         message["From"], message["To"] = row["sender"], row["recipient"]
         message["Subject"], message["Message-ID"] = row["subject"], row["mid"]
@@ -270,6 +272,8 @@ def deliver(root, sendmail):
         with store(root) as db:
             db.execute("UPDATE pi_outgoing SET status='sent' WHERE mid=?", (row["mid"],))
     for row in rows:
+        if routed and not routed(row["recipient"], row["address"]):
+            continue
         message = EmailMessage()
         message["To"], message["From"] = row["address"], row["recipient"]
         message["Subject"] = row["subject"] if row["subject"].lower().startswith("re:") else "Re: " + row["subject"]

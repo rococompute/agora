@@ -433,3 +433,20 @@ The result contains `message_id` and `status: "queued"`. Reuse the request ID to
 The worker retries temporary handoff failures with the saved Message-ID. A definitive rejection from sendmail creates a delivery-failure event in the originating conversation. A successful local handoff means the MTA accepted responsibility for delivery. Downstream bounces are subject to the MTA’s routing.
 
 An authenticated reply referencing the original Message-ID is appended once when the originating Pi conversation is active again. This event can inform the next voice, chat or interactive turn. To continue the exchange, call `mail_send` with a fresh `request_id` and the received Message-ID in the optional `in_reply_to` field. Agora checks the correspondent and conversation, then sets In-Reply-To and References from the stored message. A different conversation in the same workspace cannot claim that reply.
+
+### Connecting local registries
+
+On a host running separate Agora registries, `scripts/pi-mail-bridge ENDPOINTS.json drain` hands mail between configured Pi mailboxes. Run it periodically as the host account that owns both registries. No SMTP listener or guest-side credentials are required. For example:
+
+```json
+{
+  "requests@agents.localhost": {"registry": "/absolute/path/to/registry-a", "principal": "requester"},
+  "orchestrator@agents.localhost": {"registry": "/absolute/path/to/registry-b", "principal": "coordinator"}
+}
+```
+
+In the requesting registry, grant the sending mailbox the orchestrator address in `recipients` and map the `coordinator` sender to the orchestrator address. In the receiving registry, bind the orchestrator mailbox to the lease holder's Pi workspace and map the `requester` sender to the requesting address. An automatic answer to an accepted message uses its saved return address. Only independently initiated messages require an outbound grant. Reload a running Pi workspace in RPC mode after enabling its mailbox for the first time.
+
+The bridge derives the submission principal from the host queue being drained. Both registries independently enforce their grants. Private messages are acknowledged after the destination commits them. The next drain retries deferred handoffs using the original Message-ID. Other destinations remain available to their configured mail transport. Protect the endpoint file and registry directories as host configuration.
+
+For worker creation, the orchestrator can use a stable thread ID derived from the incoming Message-ID, check for an existing thread before creating it, and include that ID in its reply. An incomplete request can receive a clarification through the same conversation. Mail access does not change the orchestration lease or delegation grants.
