@@ -1,5 +1,5 @@
-// Loaded explicitly only in a mail-enabled RPC guest. No tools are registered.
-import { readFileSync } from "node:fs";
+// Loaded explicitly in mail-enabled Pi workspaces.
+import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const mail = "agora.email";
@@ -12,7 +12,7 @@ export default function mailbox(pi) {
             method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
             body: JSON.stringify(data), signal: AbortSignal.timeout(15000)
         });
-        if (!response.ok) throw Error("Pi mailbox HTTP " + response.status);
+        if (!response.ok) throw Error((await response.json()).error || "Pi mailbox HTTP " + response.status);
         return response.json();
     }
 
@@ -23,6 +23,20 @@ export default function mailbox(pi) {
             turn: active, session: basename(sm.getSessionFile()),
             snapshot: [sm.getHeader(), ...sm.getEntries()].map(e => JSON.stringify(e)).join("\n") + "\n"
         };
+    }
+
+    if (existsSync("/etc/agora-mail.send")) {
+        pi.registerTool({
+            name: "mail_send", label: "mail.send",
+            description: "Send an email from this conversation. Reuse request_id when retrying. To continue an exchange, supply the received Message-ID as in_reply_to.",
+            parameters: {type: "object", additionalProperties: false,
+                properties: Object.fromEntries(["recipient","subject","body","request_id","in_reply_to"]
+                    .map(key => [key,{type:"string"}])), required: ["recipient","subject","body","request_id"]},
+            async execute(_id, params, _signal, _update, ctx) {
+                const result = await post("send", {...params, ...snapshot(ctx)});
+                return {content: [{type: "text", text: JSON.stringify(result)}], details: result};
+            }
+        });
     }
 
     // A wake starts inference from the already-journaled conversation. It is
@@ -56,20 +70,25 @@ export default function mailbox(pi) {
         if (polling || Date.now() < retryAt || !ctx.isIdle() || ctx.hasPendingMessages()) return;
         polling = true;
         try {
-            const item = await post("next");
+            const item = await post("next", {session: basename(ctx.sessionManager.getSessionFile())});
             if (!item.turn) { active = undefined; return; }
             if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
             if (active !== item.turn) delay = 3000;
             active = item.turn;
             const sm = ctx.sessionManager;
             if (item.session && item.session !== basename(sm.getSessionFile())) throw Error("Pi mail session changed");
-            if (await finish(ctx)) return;
+            if (!item.original && await finish(ctx)) return;
             if (!sm.getBranch().some(e => e.customType === mail && e.details?.turn === active)) {
                 pi.sendMessage({customType: mail, display: true, details: {turn: active},
-                    content: "Email from " + item.address + "\nSubject: " + item.subject + "\n\n" + item.body},
+                    content: "Email from " + item.address + "\nMessage-ID: " + item.mid + "\nSubject: " + item.subject + "\n\n" + item.body},
                     {triggerTurn: false});
             }
             if (!sm.getBranch().some(e => e.customType === mail && e.details?.turn === active)) return;
+            if (item.original) {
+                await post("received", snapshot(ctx));
+                active = undefined;
+                return;
+            }
             await post("checkpoint", snapshot(ctx));
             if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
             // Back off after provider failures; a settled answer is collected

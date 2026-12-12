@@ -209,12 +209,16 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
     if cfg.get("rpc"):
         if not gizmo_rpc.active(d):
             raise ValueError("RPC requires a running Pi workspace")
-        if pi_mail.enabled(d.parent.parent, d.name):
-            ext = stage / "overlay/etc/agora-mail.mjs"
-            ext.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(Path(__file__).with_name("pi-mail.mjs"), ext)
-            args = ["-e", "/etc/agora-mail.mjs", *pi_mail.recover(d.parent.parent, cfg, inbox.kept), *args]
         args = ["--mode", "rpc", *args]
+    root = d.parent.parent
+    if provider == "pi" and cfg.get("workspace") and (
+            pi_mail.can_send(root, d.name) or (cfg.get("rpc") and pi_mail.enabled(root, d.name))):
+        ext = stage / "overlay/etc/agora-mail.mjs"
+        ext.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__).with_name("pi-mail.mjs"), ext)
+        if pi_mail.can_send(root, d.name):
+            ext.with_suffix(".send").touch()
+        args = ["-e", "/etc/agora-mail.mjs", *pi_mail.recover(root, cfg, inbox.kept), *args]
     if cfg.get("browser"):
         viewers = d / "participants" / provider / "browsers"
         browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]

@@ -40,6 +40,56 @@ Subject: Question
     def submit(self, raw=None, principal="alice", recipient=None):
         return adapter["submit"](self.root, principal, io.BytesIO(raw or self.raw), recipient or self.address)
 
+    def test_outgoing_policy_retries_and_thread_headers(self):
+        recipient = "authorized@example.org"
+        config = self.root / "pi-mail.json"
+        route = json.loads(config.read_text())
+        route[self.address]["recipients"] = [recipient]
+        route[self.address]["senders"]["mallory"] = "other@example.org"
+        config.write_text(json.dumps(route))
+        cfg = dict(self.cfg, rpc=False)
+        data = dict(recipient=recipient, subject="Question", body="Please verify",
+                    request_id="q1", session="origin.jsonl", snapshot='{"type":"session"}\n')
+        def send(**changes):
+            return mail.runtime(self.root, cfg, "send", dict(data, **changes))
+        with self.assertRaises(ValueError):
+            send(recipient="outside@example.org")
+        receipt = send()
+        self.assertEqual(send(), receipt)
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            send(body="new question")
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(75,"sendmail")) as first:
+            with self.assertRaises(subprocess.CalledProcessError):
+                adapter["drain"](self.root, "sendmail")
+        with patch("subprocess.run") as retry:
+            adapter["drain"](self.root, "sendmail")
+        self.assertEqual(first.call_args, retry.call_args)
+        original = receipt["message_id"]
+        raw = self.raw.replace(b"<earlier@example.org>", original.encode())
+        with self.assertRaises(ValueError):
+            self.submit(raw, principal="mallory")
+        event = self.submit(raw)
+        self.assertEqual(event,self.submit(raw))
+        self.assertFalse(mail.runtime(self.root,cfg,"next",dict(session="other.jsonl")))
+        item = mail.runtime(self.root,cfg,"next",dict(session=data["session"]))
+        self.assertEqual(item["original"],original)
+        mail.runtime(self.root,cfg,"received",dict(data,turn=item["turn"]))
+        with patch("subprocess.run") as transport:
+            adapter["drain"](self.root,"sendmail")
+            transport.assert_not_called()
+        send(request_id="q2",in_reply_to=item["mid"])
+        with patch("subprocess.run", side_effect=subprocess.CalledProcessError(67,"sendmail")) as failed:
+            adapter["drain"](self.root,"sendmail")
+            adapter["drain"](self.root,"sendmail")
+            failed.assert_called_once()
+        wire = BytesParser(policy=policy.default).parsebytes(failed.call_args.kwargs["input"])
+        self.assertEqual(wire["From"],self.address)
+        self.assertEqual(wire["In-Reply-To"],item["mid"])
+        self.assertEqual(wire["References"],original+" "+item["mid"])
+        failure = mail.runtime(self.root,cfg,"next",dict(session=data["session"]))
+        self.assertIn("failed permanently",failure["body"])
+        self.assertEqual(failure["session"],data["session"])
+
     def test_handoff_and_mail_retry(self):
         for principal, recipient in [("other",self.address), ("alice","other@example.org")]:
             with self.assertRaises(ValueError):

@@ -403,3 +403,33 @@ scripts/delegation-mail submit --principal alice --recipient research@example.or
 Submission accepts a plain-text body (including a plain-text MIME alternative), a Message-ID and up to 64 KiB of mail. Success means the host committed the turn to SQLite. The target can be stopped. Start the named workspace with `agora thread start research --rpc`, or restart it in RPC mode after first enabling its mailbox. The running guest picks up the oldest pending message when idle. While Pi owns an email turn, interactive clients can read its stream and retry new prompts after the turn finishes. The mail body enters the conversation as text, including bodies beginning with a slash. Tools and delegation remain governed by the recipient thread's configuration.
 
 Run `scripts/delegation-mail deliver` under the service manager for outbound mail, or run `drain` once. The reply uses the configured return address, the recipient mailbox as From, and the incoming thread's References and Message-ID. A duplicate delivery to the same mailbox by the same account reuses its turn. The queue and Pi session checkpoints survive a restart. Recreating a thread with the same name does not inherit its predecessor's queued mail. SMTP handoff is at least once if the adapter crashes after sendmail accepts a reply but before SQLite records success. Retries use the saved reply and identical outbound Message-ID.
+
+### Sending email from a Pi conversation
+
+Add a `recipients` allowlist to the sending mailbox in `$AGORA_HOME/pi-mail.json`. Each thread and destination pair must select exactly one sending mailbox. The receiving mailbox uses its usual authenticated MTA principal mapping. For example:
+
+```json
+{
+  "a@example.org": {
+    "thread": "alice",
+    "recipients": ["b@example.org"],
+    "senders": {"account-b": "b@example.org"}
+  },
+  "b@example.org": {
+    "thread": "bob",
+    "senders": {"account-a": "a@example.org"}
+  }
+}
+```
+
+Restart the sending Pi workspace after first enabling its tool. The guest displays **mail.send** and exposes the provider-compatible function name `mail_send` for interactive, RPC, and voice conversations. A tool call looks like this:
+
+```json
+{"recipient":"b@example.org","subject":"Release date","body":"Which date should I publish?","request_id":"release-date-1"}
+```
+
+The result contains `message_id` and `status: "queued"`. Reuse the request ID to retry the same operation in the same conversation. The host supplies both the From address and the envelope sender. Run the existing `scripts/delegation-mail deliver` worker and configure its local sendmail transport to submit as these mailboxes. SMTP credentials belong to that transport.
+
+The worker retries temporary handoff failures with the saved Message-ID. A definitive rejection from sendmail creates a delivery-failure event in the originating conversation. A successful local handoff means the MTA accepted responsibility for delivery. Downstream bounces are subject to the MTA’s routing.
+
+An authenticated reply referencing the original Message-ID is appended once when the originating Pi conversation is active again. This event can inform the next voice, chat or interactive turn. To continue the exchange, call `mail_send` with a fresh `request_id` and the received Message-ID in the optional `in_reply_to` field. Agora checks the correspondent and conversation, then sets In-Reply-To and References from the stored message. A different conversation in the same workspace cannot claim that reply.

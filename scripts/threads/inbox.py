@@ -105,17 +105,19 @@ class Request(BaseHTTPRequestHandler):
             d = self.server.directory
             route = (self.command, self.path)
             if self.command == "POST" and self.path.startswith("/pi-mail/"):
-                if not gizmo_rpc.active(d) or not pi_mail.enabled(d.parent.parent, d.name):
+                if not pi_mail.enabled(d.parent.parent, d.name):
                     raise ValueError("Pi mail is disabled for this thread")
                 with self.server.mail_lock:
                     if self.server.session is not session:
                         return self.reply(403, {"error": "expired thread token"})
                     cfg = json.loads((d / "thread.json").read_text())
+                    if cfg.get("state") != "running":
+                        raise ValueError("Pi thread is stopped")
                     op = self.path.removeprefix("/pi-mail/")
                     result = pi_mail.runtime(d.parent.parent, cfg, op, data)
                     if op == "next":
                         self.server.mail_busy = bool(result)
-                    elif op == "finish":
+                    elif op in ("finish", "received"):
                         self.server.mail_busy = False
                 return self.reply(200, result)
             if route == ("GET", "/input"):

@@ -9,12 +9,17 @@ from email.message import EmailMessage
 from delegation import IDENT, transaction
 
 ADDRESS = re.compile(r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+")
+SESSION_FILE = re.compile(r"[A-Za-z0-9_.-]{1,180}\.jsonl")
 MESSAGE_ID = re.compile(r"<[^\s<>\x00-\x1f\x7f]{1,240}>")
 
 
 def routes(root):
     path = root / "pi-mail.json"
     return json.loads(path.read_text()) if path.exists() else {}
+
+
+def can_send(root, name):
+    return any(route["thread"] == name and route.get("recipients") for route in routes(root).values())
 
 
 def enabled(root, name):
@@ -29,6 +34,15 @@ def store(root):
             generation REAL, address TEXT, subject TEXT, refs TEXT, body TEXT,
             session TEXT, snapshot TEXT, answer TEXT, delivered INTEGER DEFAULT 0,
             UNIQUE(principal,recipient,mid))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS pi_outgoing (
+            target TEXT, generation REAL, request TEXT, sender TEXT, recipient TEXT,
+            subject TEXT, body TEXT, session TEXT, mid TEXT UNIQUE, parent TEXT, refs TEXT,
+            status TEXT DEFAULT 'queued', PRIMARY KEY(target,generation,request))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS pi_notifications (
+            turn TEXT PRIMARY KEY, original TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS pi_mail_sessions (
+            target TEXT, generation REAL, session TEXT, snapshot TEXT,
+            UNIQUE(target,generation,session))""")
         yield db
 
 
@@ -46,7 +60,8 @@ def submit(root, principal, envelope, message, mid):
     body = part.get_content()
     if not body.strip():
         raise ValueError("empty Pi message")
-    refs = MESSAGE_ID.findall(str(message.get("References") or message.get("In-Reply-To") or ""))
+    refs = [ref for header in ("References", "In-Reply-To") for value in message.get_all(header, [])
+            for ref in MESSAGE_ID.findall(str(value))]
     refs = " ".join([*dict.fromkeys(ref for ref in refs if ref != mid), mid])
     with store(root) as db:
         key = (principal, recipient, mid)
@@ -60,36 +75,126 @@ def submit(root, principal, envelope, message, mid):
             cfg = json.loads(path.read_text()) if path.exists() else {}
             if cfg.get("agent") != "pi" or not cfg.get("workspace"):
                 raise ValueError("recipient requires a named Pi workspace")
+            cfg = incarnation(root, cfg)
+            original = None
+            for ref in reversed(refs.split()[:-1]):
+                original = db.execute("SELECT * FROM pi_outgoing WHERE mid=?", (ref,)).fetchone()
+                if original:
+                    if original["sender"] != recipient:
+                        # Other agents can legitimately carry an ancestor's ID through the thread.
+                        continue
+                    if original["recipient"] != address.lower():
+                        raise ValueError("reply sender is not the original correspondent")
+                    if (original["target"], original["generation"]) != (target, cfg["createdAt"]):
+                        raise ValueError("originating Pi thread no longer exists")
+                    break
+            else:
+                original = None
             turn = uuid.uuid4().hex
             db.execute("""INSERT INTO pi_mail
                 (turn,principal,recipient,mid,target,generation,address,subject,refs,body)
                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (turn,*key,target,cfg["createdAt"],address,subject,refs,body))
+            if original:
+                notification(db, turn, original)
     return {"turn": turn, "thread": target}
 
 
+def incarnation(root, cfg):
+    if cfg.get("createdAt") is not None:
+        return cfg
+    # Registries predating createdAt keep the same runtime directory across boots.
+    st = (root / "runtime" / cfg["id"]).stat()
+    return dict(cfg, createdAt=f"dir-{st.st_dev}-{st.st_ino}-{getattr(st, 'st_birthtime', '')}")
+
+
+def notification(db, turn, original):
+    db.execute("INSERT INTO pi_notifications VALUES (?,?)", (turn,original["mid"]))
+    db.execute("UPDATE pi_mail SET session=? WHERE turn=?", (original["session"],turn))
+
+
+def save_session(db, cfg, data):
+    session, snapshot = data["session"], data["snapshot"]
+    if (not isinstance(session, str) or not SESSION_FILE.fullmatch(session)
+            or not isinstance(snapshot,str) or not 0 < len(snapshot.encode()) <= 8*1024*1024):
+        raise ValueError("invalid Pi session checkpoint")
+    db.execute("INSERT OR REPLACE INTO pi_mail_sessions VALUES (?,?,?,?)",
+               (cfg["id"],cfg["createdAt"],session,snapshot))
+
+
+def originate(db, root, cfg, data):
+    fields = ("recipient", "subject", "body", "request_id")
+    if not all(isinstance(data.get(key), str) for key in fields):
+        raise ValueError("mail.send requires string recipient, subject, body and request_id")
+    recipient = data["recipient"].lower()
+    subject, body, request = (data[k] for k in fields[1:])
+    parent = data.get("in_reply_to", "")
+    if (not ADDRESS.fullmatch(recipient) or not IDENT.fullmatch(request)
+            or not subject.strip() or len(subject) > 240 or any(ord(c) < 32 for c in subject)
+            or not body.strip() or len(body.encode()) > 32*1024
+            or not isinstance(parent, str) or (parent and not MESSAGE_ID.fullmatch(parent))):
+        raise ValueError("invalid mail.send parameters")
+    owners = [addr for addr, rule in routes(root).items()
+              if rule["thread"] == cfg["id"] and recipient in rule.get("recipients", [])]
+    if len(owners) != 1 or not ADDRESS.fullmatch(owners[0]):
+        raise ValueError("recipient is not authorized for one sending mailbox")
+    sender = owners[0]
+    owner = (cfg["id"],cfg["createdAt"])
+    existing = db.execute("SELECT * FROM pi_outgoing WHERE target=? AND generation=? AND request=?",
+                          (*owner,request)).fetchone()
+    if existing:
+        if (recipient,subject,body,parent,data["session"]) != tuple(
+                existing[k] for k in ("recipient","subject","body","parent","session")):
+            raise ValueError("conflicting mail request_id")
+        return {"message_id": existing["mid"], "status": "queued"}
+    refs = ""
+    if parent:
+        incoming = db.execute("""SELECT refs FROM pi_mail WHERE target=? AND generation=?
+            AND session=? AND address=? AND recipient=? AND mid=?""",
+            (*owner,data["session"],recipient,sender,parent)).fetchone()
+        if not incoming:
+            raise ValueError("unknown reply in this Pi conversation")
+        refs = incoming["refs"]
+    save_session(db,cfg,data)
+    mid = f"<{uuid.uuid4().hex}@agora.localhost>"
+    db.execute("""INSERT INTO pi_outgoing
+        (target,generation,request,sender,recipient,subject,body,session,mid,parent,refs)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (*owner,request,sender,recipient,subject,body,data["session"],mid,parent,refs))
+    return {"message_id": mid, "status": "queued"}
+
+
 def runtime(root, cfg, operation, data):
-    if cfg.get("agent") != "pi" or not cfg.get("rpc") or not cfg.get("workspace"):
-        raise ValueError("mail requires an RPC Pi workspace")
+    if cfg.get("agent") != "pi" or not cfg.get("workspace") or not (cfg.get("rpc") or can_send(root,cfg["id"])):
+        raise ValueError("mail requires a mail-enabled Pi workspace")
+    cfg = incarnation(root, cfg)
     with store(root) as db:
-        row = db.execute("""SELECT * FROM pi_mail WHERE target=? AND generation=? AND answer IS NULL
-            ORDER BY rowid LIMIT 1""", (cfg["id"],cfg["createdAt"])).fetchone()
+        if operation == "send":
+            return originate(db, root, cfg, data)
+        session = data.get("session")
+        row = db.execute("""SELECT m.*, n.original FROM pi_mail m LEFT JOIN pi_notifications n USING(turn)
+            WHERE target=? AND generation=? AND answer IS NULL
+            AND (? IS NULL OR session IS NULL OR session=?) ORDER BY m.rowid LIMIT 1""",
+            (cfg["id"],cfg["createdAt"],session,session)).fetchone()
         if operation == "next":
-            return {k: row[k] for k in ("turn","subject","address","body","session")} if row else {}
+            return {k: row[k] for k in ("turn","subject","address","body","session","original","mid")} if row else {}
         if not row or data.get("turn") != row["turn"]:
             raise ValueError("unknown active mail turn")
         session = data.get("session", "")
         snapshot = data.get("snapshot")
-        if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}\.jsonl",session) or
-                (row["session"] and row["session"] != session) or
-                not isinstance(snapshot,str) or len(snapshot.encode()) > 8*1024*1024):
-            raise ValueError("invalid Pi session checkpoint")
+        if row["session"] and row["session"] != session:
+            raise ValueError("Pi session changed during mail turn")
         answer = data.get("answer") if operation == "finish" else None
-        if operation not in ("checkpoint","finish") or (operation == "finish" and
+        if operation == "received" and row["original"]:
+            answer = ""
+        elif operation == "received" or (operation == "finish" and row["original"]):
+            raise ValueError("invalid notification acknowledgement")
+        if operation not in ("checkpoint","finish","received") or (operation == "finish" and
                 (not isinstance(answer,str) or not answer.strip())):
             raise ValueError("invalid mail operation")
-        db.execute("UPDATE pi_mail SET session=?,snapshot=?,answer=? WHERE turn=?",
-                   (session,snapshot,answer,row["turn"]))
+        save_session(db,cfg,data)
+        db.execute("UPDATE pi_mail SET session=?,snapshot=?,answer=?,delivered=? WHERE turn=?",
+                   (session,snapshot,answer,int(operation == "received"),row["turn"]))
         # Retain only the latest recovery image for this session incarnation.
         db.execute("""UPDATE pi_mail SET snapshot=NULL WHERE target=? AND generation=?
             AND turn<>? AND answer IS NOT NULL AND snapshot IS NOT NULL""",
@@ -99,10 +204,16 @@ def runtime(root, cfg, operation, data):
 
 def recover(root, cfg, kept):
     """Restore the runtime's last durable conversation before booting the VM."""
+    cfg = incarnation(root, cfg)
     with store(root) as db:
-        row = db.execute("""SELECT session,snapshot FROM pi_mail WHERE target=? AND generation=?
-            AND snapshot IS NOT NULL ORDER BY rowid DESC LIMIT 1""",
-            (cfg["id"],cfg["createdAt"])).fetchone()
+        owner = (cfg["id"],cfg["createdAt"])
+        row = db.execute("""SELECT session,snapshot FROM pi_mail_sessions WHERE target=? AND generation=?
+            ORDER BY (session IS (SELECT session FROM pi_mail WHERE target=? AND generation=?
+                      AND answer IS NULL AND session IS NOT NULL ORDER BY rowid LIMIT 1)) DESC,
+                      rowid DESC LIMIT 1""", (*owner,*owner)).fetchone()
+        if not row:
+            row = db.execute("""SELECT session,snapshot FROM pi_mail WHERE target=? AND generation=?
+                AND snapshot IS NOT NULL ORDER BY rowid DESC LIMIT 1""", owner).fetchone()
     if not row:
         return ["--continue"]
     name = "sessions/" + row["session"]
@@ -128,7 +239,36 @@ def recover(root, cfg, kept):
 def deliver(root, sendmail):
     with store(root) as db:
         rows = db.execute("SELECT * FROM pi_mail WHERE answer IS NOT NULL AND delivered=0 ORDER BY rowid").fetchall()
+        outgoing = db.execute("SELECT * FROM pi_outgoing WHERE status='queued' ORDER BY rowid").fetchall()
     failure = None
+    for row in outgoing:
+        message = EmailMessage()
+        message["From"], message["To"] = row["sender"], row["recipient"]
+        message["Subject"], message["Message-ID"] = row["subject"], row["mid"]
+        if row["parent"]:
+            message["In-Reply-To"], message["References"] = row["parent"], row["refs"]
+        message.set_content(row["body"])
+        try:
+            subprocess.run([sendmail, "-i", "-f", row["sender"], "--", row["recipient"]],
+                           input=message.as_bytes(), check=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # Sendmail sysexits that definitively reject the message or recipient.
+            if not isinstance(exc,subprocess.CalledProcessError) or exc.returncode not in (65,67,68,69,77):
+                failure = exc
+                continue
+            with store(root) as db:
+                turn = uuid.uuid4().hex
+                db.execute("""INSERT INTO pi_mail
+                    (turn,principal,recipient,mid,target,generation,address,subject,refs,body)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (turn,"transport",row["sender"],f"<{turn}@agora.localhost>",row["target"],
+                     row["generation"],row["recipient"],"Delivery failed: "+row["subject"],row["mid"],
+                     f"Mail to {row['recipient']} failed permanently (sendmail exit {exc.returncode})."))
+                notification(db, turn, row)
+                db.execute("UPDATE pi_outgoing SET status='failed' WHERE mid=?", (row["mid"],))
+            continue
+        with store(root) as db:
+            db.execute("UPDATE pi_outgoing SET status='sent' WHERE mid=?", (row["mid"],))
     for row in rows:
         message = EmailMessage()
         message["To"], message["From"] = row["address"], row["recipient"]
@@ -137,7 +277,7 @@ def deliver(root, sendmail):
         message["In-Reply-To"], message["References"] = row["mid"], row["refs"]
         message.set_content(row["answer"])
         try:
-            subprocess.run([sendmail, "-i", "--", row["address"]], input=message.as_bytes(), check=True, timeout=30)
+            subprocess.run([sendmail, "-i", "-f", row["recipient"], "--", row["address"]], input=message.as_bytes(), check=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as exc:
             failure = exc
             continue
