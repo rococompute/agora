@@ -50,6 +50,11 @@ with tempfile.TemporaryDirectory(prefix="agora-lifecycle-") as tmp:
         runtime = root / "state/runtime" / market
         assert json.loads((runtime / "launch.json").read_text())["mode"] == "durable"
         assert str(json.loads((runtime / "net/one/genesis.json").read_text())["params"]["finish"]) == ("0" if flags else "1")
+        if market == "standing":
+            launch = runtime / "launch.json"
+            config = json.loads(launch.read_text())
+            config["pantheon"] = config.pop("engine")
+            launch.write_text(json.dumps(config))
         cli("market", "start", market, "--no-agents")
         try:
             receipt = json.loads((runtime / "processes/node-one.json").read_text())
@@ -67,8 +72,8 @@ with tempfile.TemporaryDirectory(prefix="agora-lifecycle-") as tmp:
                     # Before the second leader replies, cleanup must still be ineligible.
                     cli("service", "once", market)
                     assert state()[market] == ["running"] and (runtime / "processes/workspace.json").exists()
-                    subprocess.run([here.parent / "pantheon/scripts/pantheon-inbox", "reply", request.parent.name],
-                                   env=dict(env, PANTHEON_INBOX=str(request.parents[1])), input='{"task":null}\n',
+                    subprocess.run([here.parent / "market/scripts/market-inbox", "reply", request.parent.name],
+                                   env=dict(env, MARKET_INBOX=str(request.parents[1])), input='{"task":null}\n',
                                    text=True, check=True, stdout=subprocess.DEVNULL)
                     answered.add(agent)
                 cli("service", "once", market)

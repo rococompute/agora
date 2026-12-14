@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-free continuation test: real Pantheon, Irmin and Kykeon shell VMs.
+"""Model-free continuation test: real Market, Irmin and Kykeon shell VMs.
 
 Fixture-only shims emit terminal records from the six coding-agent protocols.
 No actual model CLI or provider is called. Fixtures/logs go to .agora/ and

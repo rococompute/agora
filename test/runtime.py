@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model-free integration: real Pantheon nodes, Irmin and Kykeon/HVF guests.
+"""Model-free integration: real Market nodes, Irmin and Kykeon/HVF guests.
 
 Requires built sibling repositories and the normal local solo5-vmnet service.
 Fixtures and logs go to ignored .agora/validation-*; they are removed when
@@ -101,7 +101,7 @@ try:
             if available:
                 break
             time.sleep(1)
-        check(f"real Pantheon committed status is observable for {market}", available)
+        check(f"real Market committed status is observable for {market}", available)
     launch = json.loads((runtime / "alpha" / "launch.json").read_text())
     rejected = rpc(launch["rpc_port"], ["fetch", "wrong-token"])
     check("workspace service rejects an invalid capability", rejected[0] == b"error")
@@ -124,7 +124,7 @@ try:
     cli("workspace", "shell", "alpha", "sh-2", "echo parsed-by-osh > parser.txt")
     check("upstream OSH parser executes through the Soma CLI", cli("workspace", "read", "alpha", "sh-2", "parser.txt").stdout.strip() == "parsed-by-osh")
     command(here / "_build/default/test/inbox_roundtrip.exe", directory / "state", "alpha", timeout=450)
-    check("real Pantheon answer and patch requests round-trip through guest files", True)
+    check("real Market answer and patch requests round-trip through guest files", True)
     kykeon = launch["kykeon"]
     check("CI runs a real passing check in a Kykeon guest", command(here / "_build/default/bin/host.exe", "check", kykeon, seed, "sh test.sh", timeout=300).returncode == 0)
     check("CI preserves a failing check", command(here / "_build/default/bin/host.exe", "check", kykeon, seed, "exit 7", ok=False, timeout=300).returncode == 7)

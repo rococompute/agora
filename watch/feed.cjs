@@ -20,8 +20,8 @@ function graph(catalog, hasPlan = () => false) {
   const nodes = [], links = [];
   let runningAgents = 0;
   const conditions = new Set(["running", "orphan", "missing", "clean", "crashed"]);
-  function add(id, parent, label, rgb, r, pantheonRole) {
-    nodes.push({ id, parent, label, rgb, r, pantheonRole, pantheonMarket: parent });
+  function add(id, parent, label, rgb, r, marketRole) {
+    nodes.push({ id, parent, label, rgb, r, marketRole, marketParent: parent });
     if (parent) links.push({ source: parent, target: id });
   }
   add("agora", null, "Agora", 0x93a1a1, 8);

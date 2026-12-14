@@ -1,11 +1,11 @@
 # Agora
 
-A local prototype for starting and observing independent **Pantheon markets**
+A local prototype for starting and observing independent **markets**
 with **Kykeon coding-agent unikernels** as their participants.
 
 The controller is written in **Soma**. It owns command dispatch, lifecycle,
 worker startup and shutdown, provider recovery, request handling, and recognition
-of Pantheon's committed completion. Pantheon alone owns market rules, leader
+of Market's committed completion. Market alone owns market rules, leader
 decisions, contributions, checks, consensus, and merging. Agora never invents
 approvals or implements a second market.
 
@@ -34,7 +34,7 @@ can't join one, and a member can't start coordinating until it leaves.
 ## Runtime layout
 
 - One native Soma Agora controller, invoked through `./agora`.
-- A real native Pantheon coordinator for each participant, using Pantheon's
+- A real native Market coordinator for each participant, using Market's
   standalone integration and authenticated inboxes.
 - One persistent Kykeon unikernel per participant by default. With
   `--disposable-agents`, each request boots a fresh VM.
@@ -50,7 +50,7 @@ agents run under Solo5/HVF. Agora itself is not yet a unikernel application.
 
 ## Build
 
-Use sibling `../pantheon`, `../kykeon` and `../soma` checkouts. Build Pantheon's
+Use sibling `../market`, `../kykeon` and `../soma` checkouts. Build Market's
 `main.exe` and Kykeon's `unikernel/dist/agent.hvt` using their own instructions.
 Kykeon needs the optional workspace transport described in
 `../kykeon/docs/WORKSPACE-PROTOCOL.md`. Fetch its provider payloads and configure
@@ -82,8 +82,8 @@ new source snapshot. IDs are lowercase letters, digits and hyphens.
 
 ```sh
 ./agora market create calc \
-  --repo ../pantheon/.calc \
-  --goal ../pantheon/.calc/GOAL.md \
+  --repo ../market/.calc \
+  --goal ../market/.calc/GOAL.md \
   --ci 'sh test.sh'
 ./agora market start calc
 ./agora status calc
@@ -109,18 +109,18 @@ The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
 providers for persistent participants are `claude`, `codex`, `grok`, and `muse`.
 Use `--disposable-agents` for the older one-guest-per-request worker mode, which
-also supports `pi`, `opencode`, `mini-soma-agent`, and model-free `sh`. Pantheon needs
+also supports `pi`, `opencode`, `mini-soma-agent`, and model-free `sh`. Market needs
 at least one participant. A single participant is a **monopoly**, responsible
 for contributions, self-review, checks and merging until done. For example,
 add only `--participant codex-1=codex` when creating a market.
 Two/three-node markets are **oligopolies** and require every
 validator online. Two-node merges use leader review; three-node merges also
-require one independent attestor. Four or more retain Pantheon's BFT quorum
+require one independent attestor. Four or more retain Market's BFT quorum
 policy. Names have a 32-character limit.
 
 `market start ID --no-agents` starts only coordinators and the workspace
 service. It makes no model calls. A new market uses persistent agent VMs and is **completable** by default.
-Pantheon's genesis sets `finish=1`, so it finishes once every agent, as leader,
+Market's genesis sets `finish=1`, so it finishes once every agent, as leader,
 finds no more tasks, and its model workers have no turn budget, since a cap
 would strand the goal part way. `market create ... --durable` keeps the market
 and its persistent agents running until stopped. It sets
@@ -162,14 +162,14 @@ markets and VMs running.
 Messages, tool calls, and results wrap to the pane width. Opening a tab replays the
 current turn, and the same tab follows subsequent turns.
 For other disposable providers it follows worker and guest output.
-`--node` follows only that participant's Pantheon coordinator log.
+`--node` follows only that participant's Market coordinator log.
 
 The C12 fork uses these commands at startup to create its Agora workspace
-group and restore one workspace per retained run, matching Pantheon's cmux
+group and restore one workspace per retained run, matching Market's cmux
 plan layout: a native Markdown plan on the left and participant areas on the
-right, each with an agent tab followed by its Pantheon node tab. These are
+right, each with an agent tab followed by its Market node tab. These are
 read-only live output attachments, not interactive guest input connections.
-Agora maintains `runtime/ID/plan.md` through Pantheon's shared, headless plan
+Agora maintains `runtime/ID/plan.md` through Market's shared, headless plan
 renderer, preserving its `<details>`/`<summary>` disclosure blocks for C12's
 native Markdown reader. A view rendering failure does not block crash
 maintenance. The desktop integration restores
@@ -183,12 +183,12 @@ and boots a new VM for its still-open request, restoring the latest Irmin
 checkpoint. Healthy peers keep running. Node homes, keys, chain, repositories,
 and capabilities are retained.
 
-A bid turn that leaves the files unchanged is Pantheon's "won't bid": the
+A bid turn that leaves the files unchanged is Market's "won't bid": the
 worker posts `/v1/skip` with the agent's note as the reason and keeps running,
 as a native agent would (for example when the task already merged). A leader's
 answer turn that fails, such as a turn timeout, is handled like a VM crash: no
 answer is sent, maintenance replaces the worker, and the replacement retries the
-request while it is open; Pantheon's own timeout moves the market on otherwise.
+request while it is open; Market's own timeout moves the market on otherwise.
 
 Clean exits, application-error halts, exhausted workers, intentional market
 stops and currently committed market completion are not restarted. Maintenance retries eligible failures indefinitely.
@@ -199,7 +199,7 @@ share a per-market lifecycle lock; only one maintenance daemon may run per
 state directory.
 
 This service recovers processes and VM crashes. It does not detect hangs or
-restart the host OS. Agora and Pantheon coordinators remain native processes;
+restart the host OS. Agora and Market coordinators remain native processes;
 Kykeon guests remain per-turn unikernels. As with all guest restarts, writes
 after the latest checkpoint can be lost. Older markets without coordinator
 exit receipts are observed while healthy but not automatically relaunched
@@ -225,7 +225,7 @@ explicit nonretryable responses and unknown failures do not receive Continue. A 
 240-second application timeout is not classified as a provider network error.
 
 Recovery boots a **new invocation** of the same coding-agent profile
-for the same still-open Pantheon request. It restores the checkpointed files
+for the same still-open Market request. It restores the checkpointed files
 and supplies the original request plus recent prior output in the private
 `.agora-worker/previous-turn.txt` (capped at 128 KiB). This restores task context;
 it does not restore a CLI's native conversation/session database. Pi uses JSON
@@ -271,8 +271,8 @@ This is **not a live POSIX mount**. A forced VM termination can lose writes sinc
 the last checkpoint. v1 supports regular files and directories only, with
 limits of 4096 entries, 8 MiB per file, 48 MiB total; symlinks and special files
 fail explicitly. Every request gets a private Git base for producing a real
-patch. Only Pantheon's inbox may validate and submit it. Accepted work remains
-in Pantheon's governed repository; workspace history is not acceptance evidence.
+patch. Only Market's inbox may validate and submit it. Accepted work remains
+in Market's governed repository; workspace history is not acceptance evidence.
 
 `.git` and `.agora-tmp` are reserved host metadata, never accepted in guest
 snapshots. A participant lease prevents overlapping guest turns and manual OSH
@@ -298,11 +298,11 @@ An agent guest reaches exactly two host endpoints, enforced outside the VM by
   request, so the provider fetches nothing from the web for it. The agents'
   own web tools are turned off as well.
 - **this participant's Agora endpoint** (the workspace service, with that
-  participant's capability). Pantheon's inbox stays on the host behind Agora:
+  participant's capability). Market's inbox stays on the host behind Agora:
   the worker reads requests and submits answers, so the guest never holds an
   inbox token and can't reach another participant's inbox or the internet.
 
-A durable guest (below) reaches its model route and its own Pantheon inbox
+A durable guest (below) reaches its model route and its own Market inbox
 instead, with its own inbox token: no Agora endpoint.
 
 There is no DNS (`--no-dns`), and other guests are unreachable because the
@@ -313,7 +313,7 @@ The optional `--ci` command runs in a Kykeon shell guest, like an agent turn:
 the bid's checkout is copied into the guest workspace (`agent.sh sh
 --workspace-dir`), nothing comes back, and the guest's exit status is the
 verdict (124 after its 180 s timeout). Only the command's output is reported.
-The guest has 4 GiB; Pantheon's memory-budget argument is not enforced, so
+The guest has 4 GiB; Market's memory-budget argument is not enforced, so
 this CI must not be used to certify memory-size bids.
 
 ### Durable agents: diplomats in long-lived VMs
@@ -325,13 +325,13 @@ Both voting markets and standing (`--durable`) markets use these sessions.
   interactive mode (claude, codex, grok or muse; pi and opencode have no
   durable session yet), told to follow `prompts/diplomat.md`, which is
   written into its workspace as `INSTRUCTIONS.md`.
-- **The agent works its own inbox** with Kykeon's in-guest `pantheon-inbox`:
+- **The agent works its own inbox** with Kykeon's in-guest `market-inbox`:
   `wait`, `reply`, `checkout` (the repository at the market's head, over
   HTTP), `done` (its changes as a git diff), `skip`. Nothing of the agent runs
   on the host. The inbox server listens on every address so VMs reach it at
   the vmnet gateway; each token sees only its own inbox, and each VM's
   allow-list holds only its model route and that inbox (`agent.sh
-  --pantheon-inbox`).
+  --market-inbox`).
 - **Its terminal is a tmux session** on the `agora` tmux server (`tmux -L
   agora ls`), 120x40, named `MARKET-NAME`. `participant watch ID NAME --agent`
   attaches read-only (c12's agent pane), and closing the viewer leaves the
@@ -340,24 +340,24 @@ Both voting markets and standing (`--durable`) markets use these sessions.
   screen in `participants/NAME/durable/console.log`, ends, and maintenance
   restarts it, moving that screen to
   `durable-previous.log`. A request the dead VM had taken comes back to the
-  new session's first `pantheon-inbox wait`. A VM can also hang without
+  new session's first `market-inbox wait`. A VM can also hang without
   exiting (at boot, say), and then its pane looks alive: so the worker
   treats the agent as stuck, and ends the session the same way, when a
   request has waited five minutes in its inbox without being taken, the
   session is older than that, and the agent isn't busy with a request it
   took itself. An idle agent has nothing waiting, so it is never restarted
-  for being quiet. Once Pantheon says the market finished, the
+  for being quiet. Once Market says the market finished, the
   worker gives the agent a minute to see it, then ends the session. `market
   stop` ends every session.
 
 In a one-participant market the durable VM starts a fresh session of the same
 provider for each request. The leader drafts a task, the implementer submits
-a bid, and the leader reviews its diff. Pantheon checks the proposed merge
+a bid, and the leader reviews its diff. Market checks the proposed merge
 through CI. The leader then decides whether the goal needs more tasks. Each
 session appears in the participant's existing terminal.
 
 The agent's context lives in its session: a restarted VM starts over, with
-the request it had taken still listed by `pantheon-inbox list`. Answer
+the request it had taken still listed by `market-inbox list`. Answer
 requests (drafting, picking, attesting) carry no checkout, so a diplomat
 judges them from the prompt alone. Indefinite nodes use `--max-llm-calls unlimited`.
 
@@ -380,7 +380,7 @@ python3 test/group.py                # three agoras, never two coordinators in a
 python3 test/gizmo.py                # kept workspace + orchestrator lease, real VMs
 ```
 
-The runtime test uses actual native Pantheon nodes, actual Irmin storage, OSH,
+The runtime test uses actual native Market nodes, actual Irmin storage, OSH,
 and actual Kykeon/HVF shell guests (including CI in a guest and a refused
 `exec`), with **zero model calls**. It writes its
 fixtures and report under ignored `.agora/validation-*`, stops its markets in
@@ -401,7 +401,7 @@ healthy coordinators, successful/idle output, permanent errors and a quiet live
 agent. Reports go to `.agora/continuation-*`, kept only when a check fails; it
 makes no model calls.
 
-Upstream dependencies: [Pantheon](https://github.com/rococompute/pantheon),
+Upstream dependencies: [Market](https://github.com/rococompute/market),
 [Kykeon](https://github.com/rococompute/kykeon),
 [Irmin](https://github.com/mirage/irmin),
 [simple-ocaml-shell](https://github.com/jsthomas/simple-ocaml-shell).
@@ -477,7 +477,7 @@ CI. Size agents and simultaneous browser/build jobs together, and test your
 chosen guest sizes with your providers and toolchain.
 
 The ceiling measures configured guest RAM after HVT alignment. Leave host
-headroom for macOS, tender overhead, Agora/Pantheon processes and any
+headroom for macOS, tender overhead, Agora/Market processes and any
 Simulator or Apple VM jobs. Those allocations and host CPU usage are outside
 this budget.
 
@@ -517,7 +517,7 @@ alignment. Unsupported host devices and writable disks stay local. Each
 tender enforces its own limit at launch. On remote placement, the selector
 stages a private image and read-only input disks over SSH. It carries the
 console and the coordinator's existing filtered network attachment over
-the same connection. Pantheon, C12 observers, browser frame decoding, and
+the same connection. Market, C12 observers, browser frame decoding, and
 the macOS vmnet network policy stay on the coordinator. A runner disconnect
 ends the guest; already running guests are never migrated. If no eligible
 host has capacity, placement waits. Active VMs consume their reservations

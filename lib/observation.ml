@@ -34,7 +34,7 @@ let read_logs ?(stream="all") root market participant cursor =
   if not(List.exists(fun p->string(field "name" p)=participant) members) then fail "unknown participant";
   let runtime=Resources.runtime root market in
   let worker=runtime/"logs"/("worker-"^participant^".log") in
-  let node=Pantheon.net root market/participant/"node.log" in
+  let node=Market.net root market/participant/"node.log" in
   let turns=runtime/"participants"/participant/"turns" in
   let guest=latest_console turns in
   let paths=match stream with "agent"->worker::guest|"node"->[node]|_->worker::node::guest in

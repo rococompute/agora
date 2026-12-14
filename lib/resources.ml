@@ -5,7 +5,25 @@ let placement root market participant =
   if lease_held path <> Some true then None else
   try match json(read path) with `Assoc _ as record->Some record | _->None
   with Sys_error _ | Error _ -> None
-let config root market = json(read(runtime root market/"launch.json"))
+(* Retained registries can predate the checkout rename. A configured custom
+   engine always wins when its directory is still present. *)
+let engine_path path =
+  if Filename.basename path = "pantheon" && not (Sys.file_exists path) then
+    let moved = Filename.dirname path/"market" in
+    if Sys.file_exists (moved/"main.exe") then moved else path
+  else path
+let config root market =
+  match json(read(runtime root market/"launch.json")) with
+  | `Assoc fields when not (List.mem_assoc "engine" fields) ->
+    (match List.assoc_opt "pantheon" fields with
+     | Some (`String old) ->
+       let engine = engine_path old in
+       let fields = List.map (function
+         | "node", `String node when node = old/"main.exe" -> "node", `String (engine/"main.exe")
+         | field -> field) fields in
+       `Assoc (("engine",`String engine)::fields)
+     | _ -> `Assoc fields)
+  | value -> value
 let host () = match Sys.getenv_opt "AGORA_HOST" with Some p->canonical p|None->fail "AGORA_HOST is unset; use ./agora"
 let controller () = match Sys.getenv_opt "AGORA_CONTROLLER" with Some p->canonical p|None->fail "AGORA_CONTROLLER is unset; use ./agora"
 let owner_alive j =

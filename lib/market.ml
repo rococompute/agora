@@ -14,9 +14,9 @@ let render_plan ?(force=false) root market =
   if not force && Sys.file_exists path && now() -. Option.value ~default:0. (Hashtbl.find_opt rendered_plans path) < 10.
   then Lwt.return_unit else
   Process.checked ~timeout:20. ~cwd:dir "sh"
-    [string(field "pantheon" c)/"integrations/cmux/pantheon-cmux";"render-plan";net root market;
+    [string(field "engine" c)/"integrations/cmux/market-cmux";"render-plan";net root market;
      "--goal";dir/"GOAL.md";"--output";path] >|= fun _->Hashtbl.replace rendered_plans path (now())
-(* Pantheon's genesis param finish: "1" when the market ends once every
+(* Market's genesis param finish: "1" when the market ends once every
    leader finds no more tasks, "0" when it runs until stopped. *)
 let finishes root market =
   let c=Resources.config root market in
@@ -26,12 +26,12 @@ let finishes root market =
     (match Yojson.Safe.Util.(genesis |> member "params" |> member "finish") with
      | `String "1" | `Int 1 -> "1" | _ -> "0")
   | [] -> fail "market has no participants"
-let prepare root market pantheon kykeon repo goal ci finish mode pairs =
+let prepare root market engine kykeon repo goal ci finish mode pairs =
   id market;
   if not(List.mem finish ["0";"1"]) then fail "finish must be 0 or 1";
-  let pantheon=canonical pantheon and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
+  let engine=canonical (Resources.engine_path engine) and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
   let participants=participant_pairs pairs in
-  if participants=[] then fail "Pantheon requires at least one participant";
+  if participants=[] then fail "Market requires at least one participant";
   if not(List.mem mode ["durable";"disposable"]) then fail "unknown agent mode: %s" mode;
   if mode="durable" then List.iter (fun (_,provider)->
     if not(List.mem provider ["claude";"codex";"grok";"muse"]) then
@@ -41,8 +41,8 @@ let prepare root market pantheon kykeon repo goal ci finish mode pairs =
   let dir=run root market in
   if Sys.file_exists dir then fail "market runtime already exists; choose a new id";
   mkdir dir;
-  let node= pantheon/"main.exe" in
-  if not(Sys.file_exists node && Sys.file_exists(kykeon/"unikernel/dist/agent.hvt")) then fail "build Pantheon and Kykeon first";
+  let node= engine/"main.exe" in
+  if not(Sys.file_exists node && Sys.file_exists(kykeon/"unikernel/dist/agent.hvt")) then fail "build Market and Kykeon first";
   let source=dir/"seed" in
   Process.checked ~cwd:dir "git" ["clone";"--no-hardlinks";"--quiet";repo;source] >>= fun _ ->
   Process.checked ~cwd:source "git" ["rev-parse";"HEAD"] >>= fun commit ->
@@ -55,8 +55,8 @@ let prepare root market pantheon kykeon repo goal ci finish mode pairs =
   let base=Resources.base_port root (List.length participants) in
   write(dir/"ports.json") (json_text(`Assoc["base",`Int base;"count",`Int(List.length participants);
     "extra",`List(List.map(fun p->`Int p) selected)]));
-  let env=Process.environment["PANTHEON",node] in
-  Process.checked ~env ~cwd:dir "sh" [pantheon/"integrations/standalone/pantheon-standalone";"init";net root market;
+  let env=Process.environment["MARKET",node] in
+  Process.checked ~env ~cwd:dir "sh" [engine/"integrations/standalone/market-standalone";"init";net root market;
     "--repo";"project="^source;"--agents";String.concat " " (List.map fst participants);
     "--base-port";string_of_int base;"--block-ms";"1000";"--param";"finish="^finish;"--param";"max_merges=1";
     "--param";"term_blocks=3600";"--param";"stall_blocks=1800";"--param";"attest_window=3600"] >>= fun _ ->
@@ -68,7 +68,7 @@ let prepare root market pantheon kykeon repo goal ci finish mode pairs =
   write(dir/"capabilities.json") (json_text(`List caps));
   let helper=Resources.host() in
   write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check "^Filename.quote kykeon^" \"$2\" \"$3\" "^Filename.quote(dir/"verification")^"\n");Unix.chmod(dir/"ci-runner") 0o755;
-  let launch=`Assoc["mode",str mode;"pantheon",str pantheon;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
+  let launch=`Assoc["mode",str mode;"engine",str engine;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
   write(dir/"launch.json") (json_text launch);
@@ -102,9 +102,9 @@ let node_args root market =
     (if ci="" then [] else ["--ci-repo";"project";ci;"--ci-sandbox";dir/"ci-runner"])
 let start root market =
   let c=Resources.config root market and dir=run root market in
-  let pantheon=string(field "pantheon" c) in
+  let engine=string(field "engine" c) in
   (* Standalone still owns setup. The wrapper adds exit receipts without
-     changing Pantheon's code, node arguments, keys, chain or inbox protocol. *)
+     changing Market's code, node arguments, keys, chain or inbox protocol. *)
   let wrapper=dir/"node-launcher" in
   write wrapper ("#!/bin/sh\nexec "^Filename.quote(Resources.host())^" managed-node "^
     Filename.quote root^" "^Filename.quote market^" \"$@\"\n");Unix.chmod wrapper 0o700;
@@ -115,8 +115,8 @@ let start root market =
   let inbox=match Yojson.Safe.Util.member "mode" c with
     | `String "durable" -> ["--inbox";"0.0.0.0:"^port;"--url";"http://"^string(field "gateway" c)^":"^port]
     | _ -> ["--inbox";"127.0.0.1:"^port] in
-  let args=[pantheon/"integrations/standalone/pantheon-standalone";"up";net root market]@inbox@["--"] @ node_args root market in
-  Process.checked ~timeout:60. ~env:(Process.environment["PANTHEON",wrapper]) ~cwd:dir "sh" args >>= fun output ->
+  let args=[engine/"integrations/standalone/market-standalone";"up";net root market]@inbox@["--"] @ node_args root market in
+  Process.checked ~timeout:60. ~env:(Process.environment["MARKET",wrapper]) ~cwd:dir "sh" args >>= fun output ->
   let names=Yojson.Safe.Util.to_list(field "participants" c) |> List.map(fun j->string(field "name" j)) in
   (* On a restart standalone's existing logs can satisfy its readiness grep
      before the new wrappers run. Wait for this generation's live receipts. *)
@@ -128,12 +128,12 @@ let start root market =
   registered 200
 let stop root market =
   let c=Resources.config root market in
-  Process.checked ~timeout:40. ~env:(Process.environment["PANTHEON",string(field "node" c)]) ~cwd:(run root market)
-    "sh" [string(field "pantheon" c)/"integrations/standalone/pantheon-standalone";"down";net root market]
+  Process.checked ~timeout:40. ~env:(Process.environment["MARKET",string(field "node" c)]) ~cwd:(run root market)
+    "sh" [string(field "engine" c)/"integrations/standalone/market-standalone";"down";net root market]
 let observe root market =
   let c=Resources.config root market in
   Process.checked ~cwd:(run root market) "python3"
-    [string(field "pantheon" c)/"integrations/cmux/events.py";net root market;"--state";".agora";
+    [string(field "engine" c)/"integrations/cmux/events.py";net root market;"--state";".agora";
      "--status-view";"--status-output";run root market/"observed-status.txt"] >|= fun output ->
   let j=json output in
   let state=string(field "state" j) in
@@ -147,7 +147,7 @@ let http root market participant method_ path body =
   Process.run ~timeout:65. ~stdin:body ~cwd:(run root market) "curl"
     (["--silent";"--show-error";"--fail-with-body";"--max-time";"60";"-H";"Authorization: Bearer "^token;
       "-H";"Content-Type: application/json";"-X";method_] @ (if method_="POST" then ["--data-binary";"@-"] else []) @ [url]) >>= fun r ->
-  if r.code<>0 then Lwt.fail(Error("Pantheon inbox request failed: "^r.stderr^r.stdout)) else Lwt.return(json r.stdout)
+  if r.code<>0 then Lwt.fail(Error("Market inbox request failed: "^r.stderr^r.stdout)) else Lwt.return(json r.stdout)
 let wait root market participant =
   (* Only one Agora worker holds this participant's worker lease. Recover a
      claimed, still-open request even if it died before recording the GET. *)
@@ -180,7 +180,7 @@ let request_workspace root market participant rid =
   Process.checked ~cwd:work "git" ["init";"--quiet"] >>= fun _ ->
   Process.checked ~cwd:work "git" ["add";"-A"] >>= fun _ ->
   Process.checked ~cwd:work "git" ["-c";"user.name=Agora";"-c";"user.email=agora@localhost";"-c";"commit.gpgsign=false";
-    "commit";"--allow-empty";"--quiet";"-m";"Pantheon request base"] >>= fun _ ->
+    "commit";"--allow-empty";"--quiet";"-m";"Market request base"] >>= fun _ ->
   Process.checked ~cwd:work "git" ["rev-parse";"HEAD"] >>= fun base ->
   write(run root market/"participants"/participant/"base") (String.trim base);
   let prompt=read(request/"prompt.txt") in
@@ -196,7 +196,7 @@ let request_workspace root market participant rid =
     "to .agora-worker/reply.json. Do not commit, push or alter .git. Do not include Markdown fences.\n" in
   let entries=entries@[Snapshot.{path=".agora-worker";mode=0o700;data=None};
     Snapshot.{path=".agora-worker/request.md";mode=0o600;data=Some(prompt^transport)}] in
-  Workspaces.reset root market participant entries ("Pantheon request "^rid) >|= fun _ -> write active rid
+  Workspaces.reset root market participant entries ("Market request "^rid) >|= fun _ -> write active rid
 (* The inbox's 404 for a request that is gone: answered already, or expired
    while the guest worked and the node moved on. *)
 let gone why =
@@ -222,7 +222,7 @@ and deliver root market participant rid kind =
   Process.checked ~cwd:work "git" ["add";"-A";"--";".";":(exclude).agora-worker"] >>= fun _ ->
   let base=String.trim(read(run root market/"participants"/participant/"base")) in
   Process.checked ~cwd:work "git" ["diff";"--cached";base;"--";".";":(exclude).agora-worker"] >>= fun diff ->
-  (* No change is Pantheon's "I won't bid" (e.g. the work already merged): skip
+  (* No change is Market's "I won't bid" (e.g. the work already merged): skip
      the request, as a native agent would, and keep the worker running. *)
   if String.trim diff="" then begin
     let why=match Yojson.Safe.Util.member "note" reply with
@@ -231,7 +231,7 @@ and deliver root market participant rid kind =
   end else
   let text key=match Yojson.Safe.Util.member key reply with `String s -> String.trim s | _ -> "" in
   let title=text "title" in
-  (* Pantheon needs a one-line note with a patch. A reply that left it out
+  (* Market needs a one-line note with a patch. A reply that left it out
      still made the change: name it by its title, else by the files it
      changes, rather than failing the request and stopping the worker. *)
   (match text "note" with

@@ -1,8 +1,8 @@
 {
   "status": "prototype_verified",
-  "scope": "Minimal local Agora: single entry point, actual Pantheon market lifecycle, Kykeon participant targets, Irmin-backed workspaces, OSH command adapter.",
+  "scope": "Minimal local Agora: single entry point, actual Market market lifecycle, Kykeon participant targets, Irmin-backed workspaces, OSH command adapter.",
   "invariants": [
-    "Pantheon alone decides task, contribution, consensus and settlement rules.",
+    "Market alone decides task, contribution, consensus and settlement rules.",
     "Kykeon retains its default command stubs and knows no Irmin or OSH types.",
     "Irmin and OSH belong to Agora adapters.",
     "The independently developed Soma changes are untouched.",
@@ -21,7 +21,7 @@
     "Version-pinned OCaml dependency and OSH source integration",
     "Durable versioned Irmin participant workspaces",
     "Generic Kykeon workspace/action transport",
-    "Pantheon lifecycle and participant adapter",
+    "Market lifecycle and participant adapter",
     "Offline real-runtime smoke, meaningful integration checks, commits and private repository"
   ]
 }

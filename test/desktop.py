@@ -95,7 +95,7 @@ try:
     (browser_dir / (session + ".html")).write_text("<body>Browser session ended</body>")
     check("a previously ended viewer is retired on first snapshot", session in stopped_sessions())
     plan = runtime / "plan.md"
-    check("native Markdown plan preserves Pantheon disclosure blocks", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" in plan.read_text() and "<summary>Details</summary>" in plan.read_text())
+    check("native Markdown plan preserves Market disclosure blocks", plan.exists() and "Preserve README.md." in plan.read_text() and "<details>" in plan.read_text() and "<summary>Details</summary>" in plan.read_text())
     token = (runtime / "participants/alpha/workspace-token").read_text()
     check("desktop catalog does not expose workspace capabilities", token not in json.dumps(again))
     check("prepared historical markets are not started by ensure", runs[0]["state"] == ["prepared"] and not list((runtime / "processes").glob("*.json")))
@@ -116,10 +116,10 @@ try:
         check("observer reattaches to a replaced log", True)
         observer.terminate(); observer.wait(timeout=5); observer = None
     node_log = runtime / "net/alpha/node.log"
-    node_log.write_text("PANTHEON_COORDINATOR_ONLY\n")
+    node_log.write_text("MARKET_COORDINATOR_ONLY\n")
     log.write_text("CODING_AGENT_ONLY\n")
-    for flag, expected, excluded in [("--agent", "CODING_AGENT_ONLY", "PANTHEON_COORDINATOR_ONLY"),
-                                     ("--node", "PANTHEON_COORDINATOR_ONLY", "CODING_AGENT_ONLY")]:
+    for flag, expected, excluded in [("--agent", "CODING_AGENT_ONLY", "MARKET_COORDINATOR_ONLY"),
+                                     ("--node", "MARKET_COORDINATOR_ONLY", "CODING_AGENT_ONLY")]:
         path = directory / (flag[2:] + ".log")
         with path.open("wb") as output:
             process = subprocess.Popen([here / "agora", "participant", "watch", "retained", "alpha", flag], cwd=here, env=env,

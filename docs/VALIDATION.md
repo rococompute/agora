@@ -1,6 +1,6 @@
 # Prototype validation
 
-The baseline is a native macOS/arm64 controller and Pantheon coordinator
+The baseline is a native macOS/arm64 controller and Market coordinator
 processes, with actual Kykeon/MirageOS guests under Solo5/HVF. No model calls
 are required by, or made in, these checks.
 
@@ -11,11 +11,11 @@ Its `bin/soma` SHA-256 is
 This avoids changing the concurrently developed Soma checkout or depending
 on its working tree. Future Soma API changes may require Agora adjustments.
 
-Pantheon source baseline:
+Market source baseline:
 `e9f3b54c0e05e134e85e3175b7384f9f1b6125cf`.
 Tested `main.exe` SHA-256:
 `11689f361615f35a660cf491d92e9c7ecc20c889014713f84ca5597b58c2cc29`.
-Agora does not modify Pantheon.
+Agora does not modify Market.
 
 Kykeon requires the generic optional workspace transport plus the
 noninteractive-stdin fix (commits `66de65a` and `ad4bc5c`). It retains its original default VFS, terminal input,
@@ -36,10 +36,10 @@ finish marker boundaries, option lookup, provider invocation selection and
 monopoly/oligopoly mode classification.
 
 `python3 test/runtime.py` builds fresh model-free fixture repositories and
-starts two independent real Pantheon networks. It checks port reservations,
+starts two independent real Market networks. It checks port reservations,
 committed status, capability rejection, fragmented RPC, actual Kykeon guest
 writes, OSH command delegation with pipes/redirection, restart persistence,
-workspace separation, direct OSH parsing, real Pantheon inbox answer/patch
+workspace separation, direct OSH parsing, real Market inbox answer/patch
 transport via guest files, passing/failing CI status, and cleanup. Runtime
 logs/reports remain under ignored `.agora/validation-*`.
 
@@ -69,7 +69,7 @@ and the persistent five-replacement limit. The expanded adapter suite passes
 generation protection, startup registration and backend-descendant cleanup.
 
 `python3 test/maintenance.py --vm` passed 17 assertions using two real native
-Pantheon networks and actual Kykeon/HVF shell guests. It kills a coordinator,
+Market networks and actual Kykeon/HVF shell guests. It kills a coordinator,
 workspace server, inbox server, coordinator supervisor, and VM process group;
 checks individual recovery and preservation of healthy PIDs, keys and Irmin
 workspaces; restarts the daemon; verifies retry accounting persists; and
@@ -91,7 +91,7 @@ locally under the ignored `.agora/` directory.
 
 The continuation implementation is Agora-only. It uses Kykeon's existing
 workspace protocol and profile launcher; it does not modify the concurrent
-Pi/OpenCode work in the Kykeon checkout or change Pantheon/Soma sources.
+Pi/OpenCode work in the Kykeon checkout or change Market/Soma sources.
 
 The expanded adapter suite passes 47 assertions. New checks cover terminal
 events for Claude, Codex, Pi and OpenCode, failed-process diagnostics for Grok
@@ -108,7 +108,7 @@ temporary rate limits, HTTP-less connection/DNS failures, quota/billing/auth
 errors, explicit nonretryable responses, cancellation and unknown failures.
 
 `python3 test/continuation.py` passed 32 assertions on the final recovery path.
-It uses real native Pantheon monopoly markets, authenticated inboxes, Irmin and
+It uses real native Market monopoly markets, authenticated inboxes, Irmin and
 Kykeon/HVF shell guests. Fixture-only provider shims emit the six protocols'
 terminal failure records; **no real model CLI or provider is called**. Each
 profile receives Continue on its original request, restores files and previous

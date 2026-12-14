@@ -62,7 +62,7 @@ the coordinator log. Both preserve independent bounded cursors and replacement
 handling. Legacy invocations continue to show the combined output.
 
 `runtime/ID/plan.md` is the market's live Markdown plan. Agora refreshes
-it with Pantheon's `pantheon-cmux render-plan`, including for retained
+it with Market's `market-cmux render-plan`, including for retained
 prepared/stopped markets, without launching nodes or requiring a mux frontend.
 The maintenance loop owns refresh; a rendering error never prevents node repair.
 

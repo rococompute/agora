@@ -1,4 +1,4 @@
-# Threads: one durable agent, a plan file, no Pantheon
+# Threads: one durable agent, a plan file, no Market
 
 Status: implemented. Create a thread with `agora thread new`, then run
 `agora thread start ID` with the returned ID. Self-merge defaults to on
@@ -29,19 +29,19 @@ terminal relay accepts operator keystrokes.
 A **thread** is one long-running agent working toward a goal in a durable
 Kykeon VM, the way an Amp thread works: you give it a goal, it plans, works,
 and lands changes, and you can talk to it while it runs. There is no
-Pantheon in the loop: no coordinator nodes, chain, tasks, bids, attestations
+Market in the loop: no coordinator nodes, chain, tasks, bids, attestations
 or votes. In place of an agent's built-in TODO tools it keeps a **plan
-file**, and in place of a Pantheon merge it **lands** its work through a host
+file**, and in place of a Market merge it **lands** its work through a host
 command that runs CI and obeys a **self-merge toggle**.
 
 ## Why not a monopoly market
 
 A one-participant market is the closest thing today, but it is still a
-Pantheon market:
+market:
 
 - The agent plays every role in turn. As leader it drafts a task, as
   implementer it bids a patch, as leader again it reviews its own diff, and
-  Pantheon merges after CI.
+  Market merges after CI.
 - Each request starts a fresh session (`prompts/monopoly.md`), so nothing
   carries from one step to the next except the repository.
 - The operator only watches: `participant watch ID NAME --agent` attaches
@@ -143,7 +143,7 @@ land --title "Add the --dry-run flag" "what changed and how it was checked"
 ```
 
 `land` sends the guest's diff against the base it checked out, as
-`pantheon-inbox done` does today. The host then:
+`market-inbox done` does today. The host then:
 
 1. Rejects the diff if its base is no longer the repository's head, with a
    message telling the agent to run `land --refresh` (fetch the new head and
@@ -199,7 +199,7 @@ screen or for someone else.
 ## The thread inbox
 
 The guest reaches one host endpoint for `plan` and `land`, served like the
-Pantheon inbox: an HTTP server on the vmnet gateway, one token per thread,
+Market inbox: an HTTP server on the vmnet gateway, one token per thread,
 and the VM's allow-list holding only its model route and this port. It
 answers:
 
@@ -213,7 +213,7 @@ answers:
 - `POST /agora`: an orchestrator's request (below).
 
 The guest side is one `thread` command in Kykeon's image, next to
-`pantheon-inbox`, with `plan`, `land`, `save` and `agora` as its
+`market-inbox`, with `plan`, `land`, `save` and `agora` as its
 subcommands (or as short aliases).
 
 ## Lifecycle
@@ -304,14 +304,14 @@ agent's pane on the right, with a progress count (3 of 7) taken from the
 checkboxes. Differences from a market:
 
 - the agent pane is writable;
-- there is no Pantheon node tab;
+- there is no Market node tab;
 - pending landings are available in a Review landings tab alongside the Markdown plan.
 
 ## Implementation steps
 
 1. **Thread registry and lifecycle** in agora: `thread new/start/stop/
-   teardown`, with the governed repository and no Pantheon nodes. Reuse
-   `Durable.run` with a thread prompt and without `--pantheon-inbox`.
+   teardown`, with the governed repository and no Market nodes. Reuse
+   `Durable.run` with a thread prompt and without `--market-inbox`.
 2. **Thread inbox server** on the host, with plan storage and landing
    (diff, CI guest, branch, toggle).
 3. **`thread` command in Kykeon's guest image** (`plan`, `land`, `done`),

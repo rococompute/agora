@@ -56,7 +56,7 @@ let roles root market =
     List.map(fun j->"node-"^string(field "name" j))) @
   (Resources.processes root market |> List.filter(String.starts_with ~prefix:"worker-"))
 let legacy_alive root market role =
-  let dir=Pantheon.net root market/".standalone" in
+  let dir=Market.net root market/".standalone" in
   let path=dir/"pids"/(if role="inbox" then "inbox.pid" else
     String.sub role 5 (String.length role-5)^".node.pid") in
   try
@@ -64,8 +64,8 @@ let legacy_alive root market role =
     let ch=Unix.open_process_args_in "/bin/ps" [|"ps";"-p";string_of_int pid;"-o";"args="|] in
     let line=try input_line ch with End_of_file->"" in ignore(Unix.close_process_in ch);
     let expected=if role="inbox" then
-      string(field "pantheon" (Resources.config root market))/"scripts/inbox-http.py"^" serve "^dir/"inbox.json"
-      else string(field "node" (Resources.config root market))^" node "^Pantheon.net root market/
+      string(field "engine" (Resources.config root market))/"scripts/inbox-http.py"^" serve "^dir/"inbox.json"
+      else string(field "node" (Resources.config root market))^" node "^Market.net root market/
         String.sub role 5 (String.length role-5) in
     (* Python may report its absolute executable path. Match its exact script
        and private config suffix, never a PID alone. *)
@@ -87,7 +87,7 @@ let finish root market =
   >>= fun () ->
   let workers, others = Resources.processes root market |> List.partition (String.starts_with ~prefix:"worker-") in
   List.iter (Resources.stop root market) (workers @ others);
-  let pids = Pantheon.net root market/".standalone/pids" in
+  let pids = Market.net root market/".standalone/pids" in
   let stop_legacy role file =
     if legacy_alive root market role then begin
       let pid = int_of_string (String.trim (read (pids/file))) in
@@ -133,14 +133,14 @@ let restart root market role =
       ["workspace-service";root;market;"0.0.0.0:"^string_of_int(int(field "rpc_port" c))]
   else if role="inbox" then begin
     let pid=Resources.spawn root market role "/usr/bin/python3"
-      [string(field "pantheon" c)/"scripts/inbox-http.py";"serve";Pantheon.net root market/".standalone/inbox.json"] in
-    write(Pantheon.net root market/".standalone/pids/inbox.pid") pid;pid
+      [string(field "engine" c)/"scripts/inbox-http.py";"serve";Market.net root market/".standalone/inbox.json"] in
+    write(Market.net root market/".standalone/pids/inbox.pid") pid;pid
   end else if String.starts_with ~prefix:"node-" role then begin
     let name=String.sub role 5 (String.length role-5) in id name;
-    let home=Pantheon.net root market/name in
+    let home=Market.net root market/name in
     let pid=Resources.spawn root market role (string(field "node" c))
-      (["node";home;"--backend";"cmd:"^Pantheon.net root market/".standalone"/name/"backend.sh"] @ Pantheon.node_args root market) in
-    write(Pantheon.net root market/".standalone/pids"/(name^".node.pid")) pid;pid
+      (["node";home;"--backend";"cmd:"^Market.net root market/".standalone"/name/"backend.sh"] @ Market.node_args root market) in
+    write(Market.net root market/".standalone/pids"/(name^".node.pid")) pid;pid
   end else if String.starts_with ~prefix:"worker-" role then begin
     let name=String.sub role 7 (String.length role-7) in id name;
     Resources.stop root market ("guest-"^name);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Crash recovery with real native Pantheon processes; no model calls.
+"""Crash recovery with real native Market processes; no model calls.
 
 Fixtures, receipts and restart evidence go to .agora/maintenance-*; they are
 removed when every check passes and kept when one fails.

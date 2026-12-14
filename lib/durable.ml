@@ -1,6 +1,6 @@
 (* Durable mode: one long-lived Kykeon VM per participant, running its
    agent's interactive CLI as its node's diplomat (prompts/diplomat.md). The
-   agent works its Pantheon inbox itself with the guest's pantheon-inbox
+   agent works its Market inbox itself with the guest's market-inbox
    command, over the VM's own network stack; its allow-list holds only its
    model route and that inbox. Nothing of the agent runs on the host.
 
@@ -9,7 +9,7 @@
    (`agora participant watch ID NAME --agent`) and closing the viewer leaves
    the agent running. The worker process that started the session watches
    it: maintenance restarts a worker whose session died, and the worker ends
-   the session once Pantheon says the market finished. *)
+   the session once Market says the market finished. *)
 open Util
 open Lwt.Infix
 
@@ -43,16 +43,16 @@ let replace_all s sub by =
 
 let finished root market participant =
   Lwt.catch (fun ()->
-    Pantheon.http root market participant "GET" "/v1/status" "" >|= fun j ->
+    Market.http root market participant "GET" "/v1/status" "" >|= fun j ->
     let text=match Yojson.Safe.Util.member "status" j with `String s->s|_->"" in
     List.mem "finished: every agent, as leader, found no more tasks" (String.split_on_char '\n' text) &&
-    Pantheon.confirmed_finish root market)
+    Market.confirmed_finish root market)
     (fun _->Lwt.return false)
 
 (* A VM that hangs at boot, or an agent that stops working its inbox, looks
    alive to tmux: its pane never dies. So the worker also looks at the
-   inbox, the folder Pantheon's node leaves requests in (one directory each,
-   pantheon/scripts/inbox-http.py; `claimed` marks the one an agent took).
+   inbox, the folder Market's node leaves requests in (one directory each,
+   market/scripts/inbox-http.py; `claimed` marks the one an agent took).
    Stuck means: a request has waited [stall_after] without being taken, the
    session is older than that, and the agent isn't busy with a request it
    took itself (a claim from before this session, by a session that died,
@@ -97,7 +97,7 @@ let run root market participant =
   let member=match List.find_opt(fun j->string(field "name" j)=participant)
       (Yojson.Safe.Util.to_list(field "participants" c)) with Some j->j | None->fail "unknown participant" in
   let provider=string(field "provider" member) in
-  let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: pantheon-inbox wait 90" in
+  let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: market-inbox wait 90" in
   let monopoly = List.length (Yojson.Safe.Util.to_list (field "participants" c)) = 1 in
   let args = interactive provider @ (if monopoly then [] else [prompt]) in
   let dir=Resources.runtime root market/"participants"/participant in
@@ -107,11 +107,11 @@ let run root market participant =
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
   let template=read(Filename.dirname(Resources.controller())/(if monopoly then "prompts/monopoly.md" else "prompts/diplomat.md")) in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
-  let token=Pantheon.net root market/".standalone"/participant/"token" in
+  let token=Market.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if monopoly then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
-    "--pantheon-inbox";inbox;"--pantheon-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
+    "--market-inbox";inbox;"--market-inbox-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
   (* the session gets this worker's environment for what agent.sh reads, from
      a file: tmux keeps the arguments of the client that started its server,
      and a PATH there (it can hold /Applications/c12.app/Contents/...) made
@@ -133,7 +133,7 @@ let run root market participant =
   let stop _ = ignore(Unix.system(Filename.quote(tmux_path())^" -L "^socket^" kill-session -t "^Filename.quote("="^session market participant)^" 2>/dev/null"));exit 143 in
   let handlers=[Lwt_unix.on_signal Sys.sigterm stop;Lwt_unix.on_signal Sys.sigint stop] in
   let started=ref(now()) in
-  let inbox=Pantheon.net root market/".standalone"/participant/"inbox" in
+  let inbox=Market.net root market/".standalone"/participant/"inbox" in
   let rec watch last finished_at =
     Lwt_unix.sleep 3. >>= fun () ->
     tmux ["display-message";"-p";"-t";target market participant;"#{pane_dead} #{pane_dead_status}"] >>= fun r ->

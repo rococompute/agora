@@ -50,10 +50,10 @@ let perform args =
   | ["logs-read";m;"";"builds";cursor] -> Lwt.return(Observation.read_builds root m cursor)
   | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)
   | ["logs-read";m;p;stream;cursor] -> Lwt.return(Observation.read_logs ~stream root m p cursor)
-  | ["confirmed-finish";m;scope] -> Lwt.return [if Pantheon.confirmed_finish ~all:(scope="all") root m then "yes" else "no"]
+  | ["confirmed-finish";m;scope] -> Lwt.return [if Market.confirmed_finish ~all:(scope="all") root m then "yes" else "no"]
   | ["finish-runtime";m] -> Maintenance.finish root m >|= fun ()->[]
-  | ["final-plan";m] -> Pantheon.render_plan ~force:true root m >|= fun ()->[]
-  | ["plan-refresh";m] -> Pantheon.render_plan root m >|= fun ()->[]
+  | ["final-plan";m] -> Market.render_plan ~force:true root m >|= fun ()->[]
+  | ["plan-refresh";m] -> Market.render_plan root m >|= fun ()->[]
   | ["maintenance-stop"] -> Maintenance.stop root;Lwt.return []
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
   | ["maintenance-heartbeat"] ->
@@ -71,7 +71,7 @@ let perform args =
   | ["worker-lease";m;p] -> id p;
     if not(Maintenance.acquire(Resources.runtime root m/"participants"/p/"worker.lock")) then fail "participant already has a model worker";
     Lwt.return []
-  | ["defaults"] -> Lwt.return [canonical(source()/"../pantheon");canonical(source()/"../kykeon")]
+  | ["defaults"] -> Lwt.return [canonical(source()/"../market");canonical(source()/"../kykeon")]
   | "get"::key -> Store.get root key >|= (function None->[]|Some v->Wire.decode v)
   | ["worker-renew";market;participant] ->
     id market; id participant;
@@ -84,17 +84,17 @@ let perform args =
     Store.set root ["config"] (Wire.encode[p;k]) >|= fun ()->[]
   | ["markets"] -> Store.list root ["markets"]
   | "prepare"::market::p::k::repo::goal::ci::finish::mode::members ->
-    lock root (fun ()->Pantheon.prepare root market p k repo goal ci finish mode members)
-  | ["finishes";m] -> Lwt.return[Pantheon.finishes root m]
-  | ["nodes-start";m] -> Pantheon.start root m >|= fun s->[s]
+    lock root (fun ()->Market.prepare root market p k repo goal ci finish mode members)
+  | ["finishes";m] -> Lwt.return[Market.finishes root m]
+  | ["nodes-start";m] -> Market.start root m >|= fun s->[s]
   | ["nodes-stop";m] ->
     if not(Sys.file_exists(Resources.runtime root m/"launch.json")) then Lwt.return["no nodes: the market has no launch configuration"] else
-    Durable.stop_all root m >>= fun ()->Pantheon.stop root m >|= fun s->[s]
+    Durable.stop_all root m >>= fun ()->Market.stop root m >|= fun s->[s]
   | ["teardown";m] -> Teardown.run root m
   | ["mode";m] -> Lwt.return[if Durable.enabled(Resources.config root m) then "durable" else "disposable"]
   | ["durable";m;p] -> Durable.run root m p
   | ["attach";m;p] -> Durable.attach root m p
-  | ["observe";m] -> Pantheon.observe root m
+  | ["observe";m] -> Market.observe root m
   | ["members";m] ->
     let c=Resources.config root m in
     Lwt.return(Yojson.Safe.Util.to_list(field "participants" c) |> List.concat_map(fun j->[string(field "name" j);string(field "provider" j)]))
@@ -116,10 +116,10 @@ let perform args =
       role^" "^(if Resources.owner_alive j then "running" else "stopped")^" "^string(field "log" j))
       (Resources.processes root m))
   | ["process-stop";m;role] -> Resources.stop root m role;Lwt.return []
-  | ["wait";m;p] -> Pantheon.wait root m p
-  | ["request-prepare";m;p;rid] -> Pantheon.request_workspace root m p rid >|= fun ()->[]
-  | ["request-submit";m;p;rid;kind] -> Pantheon.submit root m p rid kind >|= fun ()->[]
-  | ["request-skip";m;p;rid;why] -> Pantheon.http root m p "POST" ("/v1/skip/"^rid)
+  | ["wait";m;p] -> Market.wait root m p
+  | ["request-prepare";m;p;rid] -> Market.request_workspace root m p rid >|= fun ()->[]
+  | ["request-submit";m;p;rid;kind] -> Market.submit root m p rid kind >|= fun ()->[]
+  | ["request-skip";m;p;rid;why] -> Market.http root m p "POST" ("/v1/skip/"^rid)
       (json_text(`Assoc["why",str why])) >|= fun _->[]
   | "guest"::m::p::args -> Kykeon.turn root m p args
   | ["history";m;p] -> Store.history root m p >|= List.map(fun(h,msg)->h^" "^msg)
