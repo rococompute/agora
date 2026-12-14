@@ -26,6 +26,58 @@ HEADER = struct.Struct('!cI')
 CHUNK = 256 * 1024
 
 
+# This file is installed standalone on SSH runners. Keep their volume policy
+# outside the mount so an unmounted volume cannot silently disable enforcement.
+def policy_path():
+    return Path.home() / '.config/agora/host-volume.json'
+
+
+def volume_info(config):
+    mount = Path(config['mount'])
+    if not mount.is_mount() or mount == Path('/'):
+        raise ValueError(f'Agora volume is not mounted at {mount}')
+    marker = mount / '.agora-volume-id'
+    if marker.is_symlink() or marker.read_text().strip() != config['id']:
+        raise ValueError(f'wrong Agora volume at {mount}')
+    stats = os.statvfs(mount)
+    if stats.f_blocks * stats.f_frsize > config['limit_bytes']:
+        raise ValueError(f'Agora filesystem exceeds configured capacity at {mount}')
+    return mount, stats.f_bavail * stats.f_frsize
+
+
+def volume_directory(mount, path):
+    path = path.resolve()
+    if mount not in path.parents or path.stat().st_dev != mount.stat().st_dev:
+        raise ValueError(f'{path} must be on the configured Agora volume {mount}')
+    return path
+
+
+def host_policy():
+    try:
+        raw = policy_path().read_text()
+    except FileNotFoundError:
+        return None
+    config = json.loads(raw)
+    if (not isinstance(config, dict) or
+            type(config.get('reserve_bytes')) is not int or
+            type(config.get('limit_bytes')) is not int or
+            not 0 <= config['reserve_bytes'] < config['limit_bytes']):
+        raise ValueError('invalid Agora host volume policy')
+    return config
+
+
+def registry_temp(config, registry):
+    mount, _ = volume_info(config)
+    if not registry.exists():
+        parent = registry.resolve().parent
+        if parent != mount:
+            volume_directory(mount, parent)
+        registry.mkdir(mode=0o700, exist_ok=True)
+    directory = volume_directory(mount, registry) / 'tmp'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    return volume_directory(mount, directory)
+
+
 def exact(stream, size):
     data = stream.read(size)
     if len(data) != size:
@@ -130,17 +182,20 @@ def prefixes(files, scratch):
     return [[name, n, digest_prefix(path, n) if n else ''] for path, (name, n) in zip(files, result)]
 
 
-def receive_cached(inp, out, where, tender, sizes):
+def receive_cached(inp, out, where, tender, sizes, reserve=0):
     kind, data = receive(inp)
     if kind != b'P':
         raise ValueError('missing image cache request')
     parts = json.loads(data)
     if len(parts) != len(sizes):
         raise ValueError('wrong number of image prefixes')
-    cache = Path(tender).parent / 'image-cache'
+    cache = where.parent / 'image-cache'
     cache.mkdir(mode=0o700, exist_ok=True)
     needed = []
-    available = shutil.disk_usage(where).free - sum(sizes)
+    available = shutil.disk_usage(where).free - sum(sizes) - reserve
+    if available < 0:
+        send(out, b'B')
+        return False
     for i, ((name, n, digest), size) in enumerate(zip(parts, sizes)):
         if not isinstance(n, int) or not 0 <= n <= size or (n and not re.fullmatch('[0-9a-f]{64}', digest)):
             raise ValueError('invalid image prefix')
@@ -155,7 +210,7 @@ def receive_cached(inp, out, where, tender, sizes):
             return False
         # A runner can import its preinstalled clean images on first use.
         if re.fullmatch(r'[A-Za-z0-9_-]+\.(?:tar|hvt)', name):
-            seed = Path(tender).parent / 'images' / name
+            seed = where.parent / 'images' / name
             if seed.is_file() and seed.stat().st_size >= n:
                 candidate = where / ('seed' + str(i))
                 with seed.open('rb') as src, candidate.open('xb') as dest:
@@ -260,17 +315,38 @@ def serve(tender):
         send(out, b'B')
         return
     sizes = manifest['sizes']
+    if not isinstance(sizes, list) or not sizes or any(type(n) is not int or n < 0 for n in sizes):
+        raise ValueError('invalid image sizes')
     os.umask(0o077)
+    base, reserve = Path(tender).parent, 0
+    try:
+        config = host_policy()
+        if config is not None:
+            mount, free = volume_info(config)
+            reserve = config['reserve_bytes']
+            if sum(sizes) + reserve > free:
+                send(out, b'B')
+                return
+            base = mount / 'runner'
+            base.mkdir(mode=0o700, exist_ok=True)
+            volume_directory(mount, base)
+            cache = base / 'image-cache'
+            cache.mkdir(mode=0o700, exist_ok=True)
+            volume_directory(mount, cache)
+    except (OSError, ValueError, KeyError) as err:
+        print(f'Agora runner storage unavailable: {err}', file=sys.stderr)
+        send(out, b'B')
+        return
     # Serialize staging through tender admission across SSH clients.
-    with tempfile.TemporaryDirectory(dir=Path(tender).parent, prefix='guest-') as where, \
-            open(Path(tender).parent/'placement.lock', 'a') as lock:
+    with tempfile.TemporaryDirectory(dir=base, prefix='guest-') as where, \
+            open(base/'placement.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             send(out, b'B')
             return
         if (capacity(tender) < manifest['memory'] or
-                sum(sizes) > shutil.disk_usage(where).free):
+                sum(sizes) + reserve > shutil.disk_usage(where).free):
             send(out, b'B')
             return
         caching = manifest.get('imageCache') == 1
@@ -280,7 +356,7 @@ def serve(tender):
             raise ValueError('missing launch arguments')
         args = json.loads(data)
         if caching:
-            if not receive_cached(inp, out, Path(where), tender, sizes):
+            if not receive_cached(inp, out, Path(where), tender, sizes, reserve):
                 return
         else:
             for i, size in enumerate(sizes):
@@ -397,7 +473,17 @@ def image_architecture(path):
         (segment[-1] for segment in segments if segment[0] == 1), default=0)
 
 
+def local_disk_available(policy):
+    return policy is None or volume_info(policy)[1] > policy['reserve_bytes']
+
+
 def place(args):
+    policy = host_policy()
+    if policy is not None:
+        registry = Path(os.environ.get('AGORA_HOME', Path.home() / '.agora'))
+        tempfile.tempdir = str(registry_temp(policy, registry))
+        os.environ['TMPDIR'] = tempfile.tempdir
+
     home = Path(os.environ.get('AGORA_HOME', Path(__file__).resolve().parents[1]/'.agora'))
     path = home/'compute.json'
     config = json.loads(path.read_text()) if path.is_file() else {}
@@ -420,10 +506,10 @@ def place(args):
     def run_local_guest():
         options = args[:args.index('--')]
         memory = next((int(opt[6:]) for opt in options if re.fullmatch(r'--mem=\d+', opt)), 512)
-        if capacity(local) < memory:
+        if capacity(local) < memory or not local_disk_available(policy):
             print(f'Agora: waiting for local host with {memory} MiB free', file=sys.stderr, flush=True)
             lease = placement_lease({'state': 'waiting'})
-            while capacity(local) < memory:
+            while capacity(local) < memory or not local_disk_available(policy):
                 time.sleep(3)
             if lease:
                 lease.close()
@@ -439,10 +525,10 @@ def place(args):
     native = (args, memory, files, net, forwarded, machine, alignment)
     variants = {} if os.environ.get("KYKEON_NATIVE_PROFILE_MISSING") else {machine: native}
     with tempfile.TemporaryDirectory(prefix='agora-placement-') as scratch:
-        return place_images(order, hosts, local, variants, native, Path(scratch))
+        return place_images(order, hosts, local, variants, native, Path(scratch), policy)
 
 
-def place_images(order, hosts, local, variants, native, scratch):
+def place_images(order, hosts, local, variants, native, scratch, policy=None):
     announced = False
     queued = None
     while True:
@@ -471,7 +557,7 @@ def place_images(order, hosts, local, variants, native, scratch):
                     available = capacity(local)
                 except (OSError, subprocess.SubprocessError):
                     continue
-                if available >= memory:
+                if available >= memory and local_disk_available(policy):
                     placement(socket.gethostname(), memory)
                     lease = placement_lease({'local': True})
                     if lease:

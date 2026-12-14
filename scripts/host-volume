@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Configure the bounded filesystem shared by Agora registries and the SSH receiver."""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+import subprocess
+import sys
+import tempfile
+
+runtime = runpy.run_path(str(Path(__file__).with_name("compute-hvt")))
+MIB = 1024 * 1024
+
+
+def create_image(directory, size):
+    if size < 64:
+        raise ValueError("image must be at least 64 MiB")
+    directory.mkdir(mode=0o700)  # Exclusive ownership of new output paths.
+    try:
+        if sys.platform == "darwin":
+            image = directory / "agora.dmg"
+            subprocess.run(["hdiutil", "create", "-size", f"{size}m", "-type", "UDIF",
+                            "-layout", "NONE", "-fs", "HFS+J", "-volname", "Agora", image], check=True)
+        elif sys.platform.startswith("linux"):
+            image = directory / "agora.ext4"
+            with image.open("xb") as disk:
+                os.posix_fallocate(disk.fileno(), 0, size * MIB)
+            subprocess.run(["mkfs.ext4", "-q", "-F", image], check=True)
+        else:
+            raise ValueError("supported hosts are macOS, Linux and WSL2")
+    except BaseException:
+        # Only remove files belonging to this exclusive creation attempt.
+        for name in ("agora.ext4", "agora.dmg"):
+            (directory / name).unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+    print(image)
+
+
+def configure(args):
+    mount = args.mount.resolve(strict=True)
+    limit = args.limit_mib * MIB
+    reserve = args.reserve_mib * MIB
+    if not 0 <= reserve < limit:
+        raise ValueError("reserve must be smaller than the volume capacity")
+    if mount == Path("/") or not mount.is_mount():
+        raise ValueError("expected a dedicated mounted filesystem")
+    stats = os.statvfs(mount)
+    if stats.f_blocks * stats.f_frsize > limit:
+        raise ValueError("filesystem capacity exceeds the requested hard limit")
+    if stats.f_bavail * stats.f_frsize <= reserve:
+        raise ValueError("insufficient space for the requested admission reserve")
+    policy = runtime["policy_path"]()
+    if mount in policy.resolve().parents:
+        raise ValueError("host policy must live outside the managed volume")
+    marker = mount / ".agora-volume-id"
+    try:
+        with marker.open("x") as out:
+            print(secrets.token_hex(24), file=out)
+    except FileExistsError:
+        pass
+    ident = marker.read_text().strip()
+    if len(ident) != 48 or any(c not in "0123456789abcdef" for c in ident):
+        raise ValueError("invalid Agora volume identity")
+    config = dict(mount=str(mount), id=ident, limit_bytes=limit, reserve_bytes=reserve)
+    runtime["volume_info"](config)
+    policy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Publish only complete records and never replace a different binding.
+    with tempfile.NamedTemporaryFile(mode="w", dir=policy.parent) as stage:
+        json.dump(config, stage)
+        stage.flush()
+        os.fsync(stage.fileno())
+        try:
+            os.link(stage.name, policy)
+        except FileExistsError:
+            if runtime["host_policy"]() != config:
+                raise ValueError(f"another volume policy already exists at {policy}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action", required=True)
+    create = subs.add_parser("create-image", help="create a fixed-capacity filesystem in a new directory")
+    create.add_argument("directory", type=Path)
+    create.add_argument("--limit-mib", type=int, required=True)
+    config = subs.add_parser("bind", help="register an already bounded, mounted filesystem")
+    config.add_argument("mount", type=Path)
+    config.add_argument("--limit-mib", type=int, required=True)
+    config.add_argument("--reserve-mib", type=int, required=True)
+    subs.add_parser("status")
+    temp = subs.add_parser("registry-temp")
+    temp.add_argument("registry", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.action == "create-image":
+        create_image(args.directory, args.limit_mib)
+        return
+    if args.action == "bind":
+        configure(args)
+    policy = runtime["host_policy"]()
+    if policy is None:
+        if args.action == "status":
+            print(json.dumps({"configured": False}))
+            return
+        raise ValueError("missing host volume policy")
+    if args.action == "registry-temp":
+        print(runtime["registry_temp"](policy, args.registry))
+        return
+    mount, free = runtime["volume_info"](policy)
+    stats = os.statvfs(mount)
+    print(json.dumps(dict(configured=True, mount=str(mount), limit_bytes=policy["limit_bytes"],
+                          capacity_bytes=stats.f_blocks * stats.f_frsize, free_bytes=free,
+                          admission_free_bytes=max(0, free - policy["reserve_bytes"]))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"Agora storage: {error}")

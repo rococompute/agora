@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1:-}" = storage ]; then
+  shift
+  exec "$here/scripts/host-volume" "$@"
+fi
+if [ -e "$HOME/.config/agora/host-volume.json" ]; then
+  TMPDIR=$("$here/scripts/host-volume" registry-temp "${AGORA_HOME:-$PWD/.agora}")
+  export TMPDIR
+fi
 export AGORA_SOURCE="$here"
 export AGORA_HOST="$here/_build/default/bin/host.exe"
 export AGORA_CONTROLLER="$here/main.exe"

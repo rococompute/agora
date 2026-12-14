@@ -439,6 +439,11 @@ The macOS launcher queues guests when all shared-mode slots are leased.
 This count covers VMs using that pool and mode. A four-agent, four-browser
 run with an accepted app and one candidate occupies ten slots.
 
+### A shared host disk budget
+
+[Bounded host storage](docs/HOST-STORAGE.md) covers registry data, console logs,
+boot images and runner caches on macOS, Asahi Linux and Windows/WSL.
+
 ### A shared guest-memory budget on a compute Mac
 
 Run these commands from the Agora checkout as the macOS account that runs

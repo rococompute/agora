@@ -1,0 +1,74 @@
+#!/bin/sh
+# Exercise a disposable mounted image on macOS or Linux, including WSL.
+set -eu
+tools=$(cd "$(dirname "$0")/../scripts" && pwd)
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+mount=$work/mnt
+mounted=no
+unmount() {
+  case $method in
+    mac) hdiutil detach "$mount" ;;
+    fuse) fusermount -u "$mount" ;;
+    wsl) /mnt/c/Windows/System32/wsl.exe -u root -- umount "$mount" ;;
+    linux) sudo -n umount "$mount" ;;
+  esac
+  mounted=no
+}
+cleanup() {
+  if [ "$mounted" = yes ]; then unmount || return 1; fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir "$mount" "$work/home"
+export HOME="$work/home"
+"$tools/host-volume" create-image "$work/backing" --limit-mib 64
+case $(uname) in
+  Darwin) method=mac
+    hdiutil attach -nobrowse -mountpoint "$mount" "$work/backing/agora.dmg" ;;
+  Linux)
+    if [ -x /mnt/c/Windows/System32/wsl.exe ]; then
+      method=wsl
+      /mnt/c/Windows/System32/wsl.exe -u root -- mount -o loop "$work/backing/agora.ext4" "$mount"
+      mounted=yes
+      /mnt/c/Windows/System32/wsl.exe -u root -- chown "$(id -u):$(id -g)" "$mount"
+    elif command -v fuse2fs >/dev/null; then
+      method=fuse
+      fuse2fs -o fakeroot "$work/backing/agora.ext4" "$mount"
+    else
+      method=linux
+      sudo -n mount -o loop "$work/backing/agora.ext4" "$mount"
+      mounted=yes
+      sudo -n chown "$(id -u):$(id -g)" "$mount"
+    fi ;;
+esac
+mounted=yes
+"$tools/host-volume" bind "$mount" --limit-mib 64 --reserve-mib 8
+mkdir "$mount/registry"
+"$tools/host-volume" registry-temp "$mount/registry"
+if "$tools/host-volume" registry-temp "$work/home"; then exit 1; fi
+python3 - "$tools" "$mount" <<'PY'
+import errno, json, os, pathlib, struct, subprocess, sys
+tools, mount = map(pathlib.Path, sys.argv[1:])
+def declined(size):
+    manifest = dict(version=1, alignment=os.sysconf("SC_PAGE_SIZE"), machine=os.uname().machine.replace("arm64","aarch64"), sizes=[size], memory=64)
+    payload = json.dumps(manifest).encode()
+    response = subprocess.check_output([tools/"compute-hvt","--receive","/unused"],input=struct.pack("!cI",b"M",len(payload))+payload)
+    assert response == struct.pack("!cI", b"B", 0), response
+declined(64 * 1024**2)
+with (mount/"registry"/"console.log").open("wb", buffering=0) as log, (mount/"image-cache-test").open("wb", buffering=0) as cache:
+    try:
+        for _ in range(40):
+            for file in (log, cache):
+                file.write(b"x" * 1024**2)
+                os.fsync(file.fileno())
+    except OSError as error:
+        assert error.errno == errno.ENOSPC, error
+    else:
+        raise AssertionError("combined writes exceeded the filesystem capacity")
+declined(1)
+PY
+unmount
+if "$tools/host-volume" registry-temp "$mount/registry"; then exit 1; fi
+test ! -e "$mount/registry"
+echo 'Verified aggregate cap, receiver admission, and offline guard'
