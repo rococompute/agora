@@ -42,7 +42,7 @@ LEASE = ROOT / "group" / "orchestrator.json"
 OUTPUT = 256 * 1024
 NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-AGENTS = ("claude", "codex", "muse", "grok", "pi", "sh")
+AGENTS = ("claude", "codex", "muse", "grok", "pi", "mini-soma-agent", "sh")
 
 _group = None
 
@@ -364,6 +364,8 @@ def dispatch(thread, held, args, request):
         return agora("group", *rest)
     if cmd == "source":
         return source(rest)
+    if cmd == "gremlin" and rest[:1] == ["new"]:
+        return threads(thread, held, "new", [*rest[1:], "--agent", "mini-soma-agent"], request)
     if cmd == "thread" and rest:
         return threads(thread, held, rest[0], rest[1:], request)
     if cmd == "market" and rest:

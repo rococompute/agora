@@ -83,6 +83,7 @@ Fixpoint logs (fuel : nat) (market participant stream cursor : string) : bool :=
     | _ => fail "invalid log cursor" end) end.
 service_dispatch (args : list string) : bool :=
   match args with
+  | "gremlin" :: "new" :: flags => ask ("thread" :: "new" :: List.app flags ["--agent", "mini-soma-agent"]) show
   | "thread" :: flags => ask ("thread" :: flags) show
   | "group" :: flags => ask ("group" :: flags) show
   | ["ls"] => ask ["catalog-list"] show

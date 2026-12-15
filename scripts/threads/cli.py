@@ -83,7 +83,8 @@ def new(args):
         raise ValueError("--pi-provider and --pi-model are for --agent pi")
     if args.host != "auto":
         subprocess.run([runtime.SOURCE / "scripts/compute-hvt", "--check-host", args.host], check=True)
-    name = args.id or "thread-" + secrets.token_hex(5)
+    prefix = "gremlin-" if args.agent == "mini-soma-agent" else "thread-"
+    name = args.id or prefix + secrets.token_hex(5)
     dest = directory(name, existing=False)
     RUNS.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=RUNS, prefix=".new-thread-"))
