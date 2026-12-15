@@ -6,14 +6,14 @@ Operator plan edits default to on. Use `agora thread attach ID` for the
 writable terminal, `agora thread watch ID` for read-only access, and
 `agora thread panel ID` for plan progress and landing review. C12 opens the live PLAN.md file in its native Markdown viewer alongside the writable terminal. Pending landings have a separate review tab. Ctrl-] detaches a terminal.
 
-A **gremlin** is a thread whose agent is `mini-soma-agent`. On the host or in Gizmo, create one with the normal repository and goal options:
+A **Gremlin thread** runs the Gremlin coding agent (`--agent gremlin`). On the host or in Gizmo, create one with the normal repository and goal options:
 
 ```sh
-id=$(agora gremlin new --repo ./project --goal goal.md)
+id=$(agora thread new --agent gremlin --repo ./project --goal goal.md)
 agora thread start "$id"
 ```
 
-This is an alias for `agora thread new --agent mini-soma-agent`. The generated ID starts with `gremlin-`; `--id` supplies your own. The launcher uses the ARM64 image built by `./build image` in the sibling `mini-soma-agent` checkout.
+`agora gremlin new` remains a shorthand for the same command. Older configs using `mini-soma-agent` are accepted. The generated ID starts with `gremlin-`; `--id` supplies your own. The launcher uses the ARM64 image built by `./build image` in the sibling `gremlin` checkout.
 
 Use `--untrusted-provider` for a gremlin with fixed file tools. Repeat `--disclose PATH` for each tracked UTF-8 file the provider may see. The goal and explicitly disclosed files form the guest workspace. Choose `--gremlin-provider chatgpt|deepseek` at creation. Inspect the final diff with `agora thread pending ID`, then accept it with `agora thread merge ID N` or reject it. Gremlin console logs are limited to 8 MiB each and added Git objects have a 32 MiB reservation budget per thread.
 
@@ -547,7 +547,7 @@ A correlated reply is journaled in its originating conversation and wakes Pi
 when idle if notifications are enabled. Continuing the email exchange requires
 an explicit send.
 
-For a mini-soma-agent thread, bind its thread ID to an address and authorized
+For a gremlin thread, bind its thread ID to an address and authorized
 senders in the same file. Its active task checks for mail before each model
 turn. A notice includes the sender, subject, and stable turn ID. The guest
 acknowledges the notice after a successful model call. Mail that arrives while

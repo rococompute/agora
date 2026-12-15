@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+from agent_names import canonical_agent
+
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 TERMINAL = {"finished", "failed", "stopped", "removed"}
 
@@ -82,9 +84,9 @@ def request(root, principal, owner, args, mail=None):
         if (not IDENT.fullmatch(repo) or repo not in grant["repositories"]
                 or capability not in ("research", "coding") or capability not in grant["workers"]):
             raise ValueError("repository or worker capability outside grant")
-        agent = grant["workers"][capability]
-        merge = capability == "coding" and agent != "mini-soma-agent" and grant["self_merge"]
-        if (agent not in ("claude", "codex", "grok", "muse", "pi", "opencode", "prime", "mini-soma-agent")
+        agent = canonical_agent(grant["workers"][capability])
+        merge = capability == "coding" and agent != "gremlin" and grant["self_merge"]
+        if (agent not in ("claude", "codex", "grok", "muse", "pi", "opencode", "prime", "gremlin")
                 or not goal.strip() or len(goal.encode()) > 16384):
             raise ValueError("invalid worker policy or goal")
         worker = "work-" + uuid.uuid4().hex
@@ -148,7 +150,7 @@ def maintain(cli):
                 continue
             try:
                 grant = policy(root, row["policy"])
-                if (row["repo"] not in grant["repositories"] or grant["workers"].get(row["capability"]) != row["agent"]
+                if (row["repo"] not in grant["repositories"] or canonical_agent(grant["workers"].get(row["capability"])) != canonical_agent(row["agent"])
                     or (row["merge_policy"] == "on" and grant["self_merge"] is not True)):
                     raise ValueError("grant revoked")
                 count = db.execute("SELECT count(*) FROM jobs WHERE policy=? AND state='running'",

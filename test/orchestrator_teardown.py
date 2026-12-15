@@ -16,7 +16,7 @@ class AgentTeardown(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "registry"
             root.mkdir()
-            env = dict(os.environ, AGORA_HOME=str(root))
+            env = dict(os.environ, AGORA_HOME=str(root), AGORA_DISCOVERY_DIR=str(Path(tmp) / "discovery"))
             (root / "compute.json").write_text(json.dumps({"runners": [{"id": "remote", "ssh": "remote"}]}))
 
             def create(name, host=None):

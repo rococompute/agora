@@ -4,8 +4,9 @@ let run root market = Resources.runtime root market
 let net root market = run root market/"net"
 let participant_pairs xs = List.map(fun x -> match String.split_on_char '=' x with
   | [name;provider] -> id name;
+    let provider = canonical_agent provider in
     if String.length name>32 then fail "participant names are limited to 32 characters";
-    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"opencode";"mini-soma-agent";"sh"]) then fail "unknown provider: %s" provider;
+    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"opencode";"gremlin";"sh"]) then fail "unknown provider: %s" provider;
     name,provider | _->fail "participant must be name=provider") xs
 let rendered_plans : (string, float) Hashtbl.t = Hashtbl.create 16
 let render_plan ?(force=false) root market =
@@ -34,8 +35,8 @@ let prepare root market engine kykeon repo goal ci finish mode target pairs =
   if participants=[] then fail "Market requires at least one participant";
   if not(List.mem mode ["durable";"disposable"]) then fail "unknown agent mode: %s" mode;
   if mode="durable" then List.iter (fun (_,provider)->
-    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"mini-soma-agent"]) then
-      fail "%s requires --disposable-agents; persistent sessions support claude, codex, grok, muse, pi, and mini-soma-agent" provider) participants;
+    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"gremlin"]) then
+      fail "%s requires --disposable-agents; persistent sessions support claude, codex, grok, muse, pi, and gremlin" provider) participants;
   let names=List.map fst participants in
   if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
   let dir=run root market in

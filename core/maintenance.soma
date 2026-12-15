@@ -83,7 +83,7 @@ Fixpoint logs (fuel : nat) (market participant stream cursor : string) : bool :=
     | _ => fail "invalid log cursor" end) end.
 service_dispatch (args : list string) : bool :=
   match args with
-  | "gremlin" :: "new" :: flags => ask ("thread" :: "new" :: List.app flags ["--agent", "mini-soma-agent"]) show
+  | "gremlin" :: "new" :: flags => ask ("thread" :: "new" :: List.app flags ["--agent", "gremlin"]) show
   | "thread" :: flags => ask ("thread" :: flags) show
   | "group" :: flags => ask ("group" :: flags) show
   | ["compute", "hosts"] => ask ["compute-hosts"] show
@@ -91,6 +91,7 @@ service_dispatch (args : list string) : bool :=
   | ["service", "ensure", "--json"] => ask ["maintenance-ensure"] (fun state =>
       match state with [disposition] => ask ["catalog", disposition] show | _ => fail "invalid service identity" end)
   | ["service", "ensure"] => ask ["maintenance-ensure"] show
+  | ["service", "database-schema", name, "--json"] => ask ["database-schema", name] show
   | ["service", "snapshot", "--json"] => ask ["catalog", "snapshot"] show
   | ["service", "watch"] => dashboard 1000000000
   | ["market", "watch-builds", market] =>

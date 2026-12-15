@@ -6,6 +6,7 @@ import uuid
 from contextlib import contextmanager
 from email.message import EmailMessage
 
+from agent_names import canonical_agent
 from delegation import IDENT, transaction
 
 ADDRESS = re.compile(r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+")
@@ -94,8 +95,8 @@ def submit(root, principal, envelope, message, mid):
         else:
             path = root / "runtime" / target / "thread.json"
             cfg = json.loads(path.read_text()) if path.exists() else {}
-            if cfg.get("agent") != "mini-soma-agent" and not (cfg.get("agent") == "pi" and cfg.get("workspace")):
-                raise ValueError("recipient requires a named Pi workspace or mini-soma-agent thread")
+            if canonical_agent(cfg.get("agent")) != "gremlin" and not (cfg.get("agent") == "pi" and cfg.get("workspace")):
+                raise ValueError("recipient requires a named Pi workspace or gremlin thread")
             cfg = incarnation(root, cfg)
             original = None
             for ref in reversed(refs.split()[:-1]):
@@ -187,7 +188,7 @@ def originate(db, root, cfg, data):
 
 
 def runtime(root, cfg, operation, data):
-    mini = cfg.get("agent") == "mini-soma-agent"
+    mini = canonical_agent(cfg.get("agent")) == "gremlin"
     if not enabled(root, cfg["id"]) or not (mini or (cfg.get("agent") == "pi" and cfg.get("workspace"))):
         raise ValueError("mail requires a configured agent mailbox")
     cfg = incarnation(root, cfg)

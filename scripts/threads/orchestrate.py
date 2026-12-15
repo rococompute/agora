@@ -33,6 +33,7 @@ import tempfile
 from pathlib import Path
 
 import delegation
+from agent_names import canonical_agent
 import databases
 
 ROOT = Path(os.environ.get("AGORA_HOME", ".agora")).resolve()
@@ -41,7 +42,7 @@ LEASE = ROOT / "group" / "orchestrator.json"
 OUTPUT = 256 * 1024
 NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-AGENTS = ("claude", "codex", "muse", "grok", "pi", "opencode", "prime", "mini-soma-agent", "sh")
+AGENTS = ("claude", "codex", "muse", "grok", "pi", "opencode", "prime", "gremlin", "sh")
 
 _group = None
 
@@ -126,7 +127,7 @@ agora source repos                        sibling checkouts
 agora source ls REPO [PATH]               files at HEAD
 agora source cat REPO PATH                a file at HEAD
 agora source log REPO [-n N]              recent commits
-agora gremlin new --repo REPO|./DIR --goal FILE [--id ID]    thread using mini-soma-agent
+agora gremlin new --repo REPO|./DIR --goal FILE [--id ID]    thread using gremlin
 agora thread new --repo REPO|./DIR --goal FILE --agent AGENT [--id ID]
                  [--host ID] [--ci CMD] [--browser | --browser-host ID] [--self-merge on|off]
 agora thread start|stop|restart ID
@@ -484,7 +485,7 @@ def dispatch(thread, held, args, request):
     if cmd == "source":
         return source(rest)
     if cmd == "gremlin" and rest[:1] == ["new"]:
-        return threads(thread, held, "new", [*rest[1:], "--agent", "mini-soma-agent"], request)
+        return threads(thread, held, "new", [*rest[1:], "--agent", "gremlin"], request)
     if cmd == "thread" and rest:
         return threads(thread, held, rest[0], rest[1:], request)
     if cmd == "market" and rest:
@@ -501,7 +502,8 @@ def threads(thread, held, sub, rest, request):
         })
         if extra:
             raise Refused(f"unexpected arguments {extra}")
-        if found.get("--agent") not in AGENTS:
+        found["--agent"] = canonical_agent(found.get("--agent"))
+        if found["--agent"] not in AGENTS:
             raise Refused(f"--agent must be one of {', '.join(AGENTS)}")
         if found.get("--self-merge", "on") not in ("on", "off"):
             raise Refused("--self-merge is on or off")

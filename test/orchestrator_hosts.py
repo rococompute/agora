@@ -19,7 +19,7 @@ class OrchestratorHosts(unittest.TestCase):
             root.mkdir()
             (root / "compute.json").write_text(json.dumps({"runners": [
                 {"id": host, "ssh": host} for host in ("asahi", "windows")]}))
-            env = dict(os.environ, AGORA_HOME=str(root))
+            env = dict(os.environ, AGORA_HOME=str(root), AGORA_DISCOVERY_DIR=str(Path(tmp) / "discovery"))
 
             def run(*args, check=True):
                 return subprocess.run([sys.executable, CLI, *args], env=env, check=check,
@@ -37,11 +37,17 @@ class OrchestratorHosts(unittest.TestCase):
                                   "status", "--json"], env=env))["orchestrators"]
 
             self.assertEqual(new("gizmo").returncode, 0)
+            records = Path(env["AGORA_DISCOVERY_DIR"])
+            record, = records.glob("*.json")
+            original = json.loads(record.read_text())
+            self.assertEqual(original["root"], str(root.resolve()))
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
                 results = list(pool.map(lambda name: new(name, "windows"), ("win-a", "win-b")))
             self.assertEqual(sorted(r.returncode for r in results), [0, 1])
             winner = next(r.stdout.strip() for r in results if not r.returncode)
             self.assertEqual(new("linux", "asahi").returncode, 0)
+            self.assertEqual(list(records.glob("*.json")), [record])
+            self.assertEqual(json.loads(record.read_text()), original)
             self.assertEqual(status(), {"local": "gizmo", "windows": winner, "asahi": "linux"})
             script = """import orchestrate as o
 assert o.handle('linux', {'args':['help']})['status'] == 0

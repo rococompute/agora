@@ -51,3 +51,5 @@ let lease_held path =
       try Unix.lockf fd Unix.F_TEST 0; Some false with
       | Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN),_,_) -> Some true)
   with Unix.Unix_error _ -> None
+
+let canonical_agent = function "mini-soma-agent" -> "gremlin" | name -> name

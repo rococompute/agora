@@ -27,13 +27,18 @@ with tempfile.TemporaryDirectory() as tmp:
                            text=True, capture_output=True)
         assert (p.returncode == 0) == ok, p.stderr
         return p.stdout
-    args = ["new", "--agent", "mini-soma-agent", "--repo", seed, "--goal", goal]
+    args = ["new", "--agent", "gremlin", "--repo", seed, "--goal", goal]
     cli(*args, "--self-merge", "on", ok=False)
+    legacy_args = ["new", "--agent", "mini-soma-agent", *args[3:]]
+    alias = cli(*legacy_args).strip()
+    assert json.loads((root / "registry/runtime" / alias / "thread.json").read_text())["agent"] == "gremlin"
     name = cli(*args).strip()
     directory = root / "registry/runtime" / name
     config = directory / "thread.json"
     saved = json.loads(config.read_text())
     assert saved["self_merge"] is False
+    assert saved["agent"] == "gremlin"
+    saved["agent"] = "mini-soma-agent"  # An existing thread from before the rename.
     saved["self_merge"] = True
     saved["state"] = "running"
     config.write_text(json.dumps(saved))

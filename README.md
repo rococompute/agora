@@ -107,7 +107,7 @@ reinstalling C12 preserves the run, as does closing a window.
 
 The default roster is `claude-1`, `claude-2`, `codex-1`, `codex-2`. Override it
 with repeated `--participant NAME=PROVIDER` arguments during creation. Supported
-providers for persistent participants are `claude`, `codex`, `grok`, `muse`, `pi`, and `mini-soma-agent`. Pi and mini-soma-agent keep one VM per participant, wait in the guest inbox, and start a fresh model conversation for each assignment.
+providers for persistent participants are `claude`, `codex`, `grok`, `muse`, `pi`, and `gremlin`. Pi and gremlin keep one VM per participant, wait in the guest inbox, and start a fresh model conversation for each assignment.
 Use `--disposable-agents` for the older one-guest-per-request worker mode, which
 also supports `opencode` and model-free `sh`. Market needs
 at least one participant. A single participant is a **monopoly**, responsible
@@ -360,7 +360,7 @@ Both voting markets and standing (`--durable`) markets use these sessions.
 
 - **One VM per participant, for the whole market.** Its agent's CLI runs in
   interactive mode for multi-participant Claude, Codex, Grok and Muse markets.
-  For Pi, mini-soma-agent, and single-participant markets, a resident inbox
+  For Pi, gremlin, and single-participant markets, a resident inbox
   supervisor waits in the guest and starts a conversation for each claimed
   request. It retries an interrupted assignment while that request is open.
 - **The agent works its own inbox** with Kykeon's in-guest `market-inbox`:

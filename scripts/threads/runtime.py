@@ -26,6 +26,7 @@ import pi_mail
 import repository
 from inbox import Inbox, Keyboard
 from state import atomic, locked
+from agent_names import canonical_agent
 import console_quota
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -157,7 +158,7 @@ def serve(d):
 
 def vm(d, cfg, endpoint, inbox=None):
     log = d / "console.log"
-    if cfg.get("agent") == "mini-soma-agent":
+    if canonical_agent(cfg.get("agent")) == "gremlin":
         console_quota.rotate(d)
     elif log.exists():
         log.replace(d / "durable-previous.log")
@@ -185,7 +186,7 @@ def vm(d, cfg, endpoint, inbox=None):
                 shutil.copyfile(d / "gremlin-grant.json", config_dir / "gremlin.json")
             else:
                 stage_repository(d, desk, cache)
-        provider = cfg["agent"]
+        provider = canonical_agent(cfg["agent"])
         args = {
             "claude": ["--dangerously-skip-permissions"],
             "codex": ["--dangerously-bypass-approvals-and-sandbox"],
@@ -194,7 +195,7 @@ def vm(d, cfg, endpoint, inbox=None):
             "pi": [],
             "opencode": ["run"],
             "prime": [],
-            "mini-soma-agent": [],
+            "gremlin": [],
             "sh": [],
         }[provider]
         if kept and (d / "SYSTEM.md").is_file():
@@ -216,7 +217,7 @@ def vm(d, cfg, endpoint, inbox=None):
             env["KYKEON_GREMLIN_PROVIDER"] = cfg.get("gremlinProvider", "chatgpt")
         elif not kept and provider != "sh":
             env["AGORA_THREAD_GOAL"] = "1"
-        participant = d / "participants" / provider
+        participant = d / "participants" / cfg["agent"]
         participant.mkdir(parents=True, exist_ok=True)
         env["AGORA_PLACEMENT_FILE"] = str(participant / "placement.json")
         env["AGORA_TARGET_HOST"] = cfg.get("targetHost", "auto")
@@ -339,7 +340,7 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
         shutil.copyfile(Path(__file__).with_name("pi-sonic.mjs"), ext)
         args = ["-e", "/etc/agora-sonic.mjs", *args]
     mail_enabled = pi_mail.enabled(root, d.name)
-    if provider == "mini-soma-agent" and mail_enabled and not cfg.get("restrictedGremlin"):
+    if provider == "gremlin" and mail_enabled and not cfg.get("restrictedGremlin"):
         guest_options += ["--env", "AGORA_MAIL=1"]
     if provider == "pi" and cfg.get("workspace") and mail_enabled:
         ext = stage / "overlay/etc/agora-mail.mjs"
@@ -351,7 +352,7 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
     if cfg.get("browser"):
         if cfg.get("browserHost"):
             env["AGORA_BROWSER_HOST"] = cfg["browserHost"]
-        viewers = d / "participants" / provider / "browsers"
+        viewers = d / "participants" / cfg["agent"] / "browsers"
         if provider == "codex" and inbox is not None:
             wake = CodexBrowserWake(stage, viewers, log)
             inbox.browser_wake = wake
@@ -427,7 +428,7 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
         "-t",
         "agent",
         (shlex.join([sys.executable, str(Path(__file__).with_name("console_quota.py")), str(d)])
-         if provider == "mini-soma-agent" else "cat >>" + shlex.quote(str(log))),
+         if provider == "gremlin" else "cat >>" + shlex.quote(str(log))),
         check=True,
     )
 

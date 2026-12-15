@@ -34,7 +34,7 @@ let interactive provider = match provider with
   | "grok" -> []
   | "muse" -> ["--yolo"]
   | "pi" -> ["--print";"--no-session"]
-  | "mini-soma-agent" -> []
+  | "gremlin" -> []
   | p -> fail "%s has no durable session" p
 
 let replace_all s sub by =
@@ -98,10 +98,10 @@ let run root market participant =
   if not(enabled c) then fail "%s is not a durable market" market;
   let member=match List.find_opt(fun j->string(field "name" j)=participant)
       (Yojson.Safe.Util.to_list(field "participants" c)) with Some j->j | None->fail "unknown participant" in
-  let provider=string(field "provider" member) in
+  let provider=canonical_agent (string(field "provider" member)) in
   let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: market-inbox wait 90" in
   let monopoly = List.length (Yojson.Safe.Util.to_list (field "participants" c)) = 1 in
-  let per_request = monopoly || List.mem provider ["pi";"mini-soma-agent"] in
+  let per_request = monopoly || List.mem provider ["pi";"gremlin"] in
   let args = interactive provider @ (if per_request then [] else [prompt]) in
   let dir=Resources.runtime root market/"participants"/participant in
   let desk=dir/"desk" and run=dir/"durable" in

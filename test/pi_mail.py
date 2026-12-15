@@ -65,7 +65,7 @@ Subject: Question
         self.assertEqual(call("arrival")["turn"], newest)
 
     def test_mini_notifications_and_manual_read(self):
-        cfg = dict(self.cfg, agent="mini-soma-agent", workspace=None, rpc=False)
+        cfg = dict(self.cfg, agent="gremlin", workspace=None, rpc=False)
         (self.root/"runtime/research/thread.json").write_text(json.dumps(cfg))
         turn = self.submit()["turn"]
         def call(op, **data):

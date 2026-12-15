@@ -49,6 +49,7 @@ let perform args =
       String.concat "  " [kind;string(field "id" run);String.concat ", " (strings(field "state" run))])
       (Yojson.Safe.Util.to_list(field "runs" snapshot))
   | ["catalog";disposition] -> Catalog.snapshot root disposition >|= fun j->[json_text j]
+  | ["database-schema";name] -> Catalog.database_metadata root ["schema";name] >|= fun s->[String.trim s]
   | ["catalog-dashboard"] -> Catalog.dashboard root >|= fun text->[text]
   | ["logs-read";m;"";"builds";cursor] -> Lwt.return(Observation.read_builds root m cursor)
   | ["logs-read";m;p;cursor] -> Lwt.return(Observation.read_logs root m p cursor)

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="agora-lifecycle-") as tmp:
         assert not (root / "state/runtime/bad").exists()
 
     for market, flags in [("complete", []), ("standing", ["--durable"]), ("alias", ["--indefinite"])]:
-        providers = ("pi", "mini-soma-agent") if market == "standing" else ("claude", "codex")
+        providers = ("pi", "gremlin") if market == "standing" else ("claude", "codex")
         cli("market", "create", market, "--repo", seed, "--goal", seed / "GOAL.md",
             "--participant", "one=" + providers[0], "--participant", "two=" + providers[1], *flags)
         runtime = root / "state/runtime" / market

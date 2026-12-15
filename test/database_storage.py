@@ -57,6 +57,24 @@ class DatabaseTest(unittest.TestCase):
             self.query("select n from samples order by n"), [[n] for n in range(6)]
         )
 
+    def test_operator_schema(self):
+        self.query("create table events(id integer primary key autoincrement)")
+        self.query("create table requests(body text)")
+        self.query("create view recent as select * from events")
+        root = self.root.resolve()
+        db_id = str(root / "databases/notes")
+        self.assertEqual(databases.database_metadata(root, ["list"]), [{"name": "notes", "id": db_id}])
+        self.assertEqual(databases.database_metadata(root, ["schema", "notes"]),
+                         {"id": db_id, "tables": ["events", "requests"]})
+        with self.assertRaises(ValueError):
+            databases.database_metadata(root, ["schema", "../notes"])
+        with self.assertRaises(ValueError):
+            databases.command(root, ["schema", "notes"])
+        with patch.object(databases.os, "getuid", return_value=-1):
+            for args in (["list"], ["schema", "notes"]):
+                with self.assertRaisesRegex(ValueError, "access denied"):
+                    databases.database_metadata(root, args)
+
     def test_grants(self):
         self.assertEqual(self.query("select 1", "market", "team"), [[1]])
         with self.assertRaises(ValueError):

@@ -66,8 +66,13 @@ let threads root =
         | Some p -> Yojson.Safe.Util.member "remoteHost" p
         | None -> `Null in
       Some (`Assoc ["orchestratorHost",reserved;"placementHost",actual;"targetHost",Yojson.Safe.Util.member "targetHost" cfg;"hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
-        "participants",`List [`Assoc (["name",agent;"provider",agent;"remoteHost",remote_host root id (string agent)] @ browser_fields root id (string agent))]])
+        "participants",`List [`Assoc (["name",agent;"provider",str(canonical_agent (string agent));"remoteHost",remote_host root id (string agent)] @ browser_fields root id (string agent))]])
     with Sys_error _ -> None)
+
+let database_metadata root args =
+  let source = Filename.dirname(Resources.controller()) in
+  Process.checked ~timeout:25. ~cwd:root "python3"
+    ([source/"scripts/threads/databases.py"; "--operator"; root] @ args)
 
 let snapshot root disposition =
   Store.list root ["markets"] >>= fun ids ->
@@ -81,12 +86,14 @@ let snapshot root disposition =
       let participants=Yojson.Safe.Util.to_list(field "participants" config) |> List.map(fun p->
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
-        `Assoc (["remoteHost",remote_host root market name;"name",str name;"provider",field "provider" p;"process",str(Resources.condition receipt)] @ browser_fields root market name)) in
+        `Assoc (["remoteHost",remote_host root market name;"name",str name;"provider",str(canonical_agent (string(field "provider" p)));"process",str(Resources.condition receipt)] @ browser_fields root market name)) in
       let builds=Observation.build_paths (Resources.runtime root market) in
       `Assoc(base@["targetHost",Yojson.Safe.Util.member "targetHost" config;"participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])
-    with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
-  `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;
+    with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >>= fun runs->
+  (if Sys.file_exists(root/"databases") then database_metadata root ["list"] >|= json
+   else Lwt.return (`List [])) >|= fun databases ->
+  `Assoc["version",`Int 1;"root",str root;"databases",databases;"disposition",str disposition;
     "service",`Assoc["running",`Bool(Maintenance.running root)];"runs",`List (runs @ threads root)]
 let dashboard root =
   snapshot root "snapshot" >|= fun j->

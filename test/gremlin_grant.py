@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env = dict(os.environ, AGORA_HOME=str(root / "registry"))
     goal = root / "goal"
     goal.write_text("Edit public")
-    args = [sys.executable, scripts / "cli.py", "new", "--agent", "mini-soma-agent",
+    args = [sys.executable, scripts / "cli.py", "new", "--agent", "gremlin",
             "--repo", seed, "--goal", goal, "--untrusted-provider", "--disclose"]
     for name in (".env", "../other", "/etc/mini-soma.cap", "alias", "private", "large", "absent"):
         assert subprocess.run([*args, name], env=env, capture_output=True).returncode != 0, name

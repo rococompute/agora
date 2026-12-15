@@ -58,7 +58,7 @@ def build(output, profiles, stage):
                      "kykeon/build/x86_64/agent-offline.hvt", "kykeon/build/x86_64/sh.tar.gz"]:
             add(STACK / name)
         # Include runtime modules from the working tree even before their first commit.
-        for relative in ["agora/scripts/host-volume", "agora/scripts/threads/databases.py", "agora/scripts/threads/sonic_pi.py",
+        for relative in ["agora/scripts/threads/agent_names.py", "agora/scripts/host-volume", "agora/scripts/threads/databases.py", "agora/scripts/threads/sonic_pi.py",
                          "agora/scripts/threads/pi-sonic.mjs", "agora/scripts/threads/sonic-pi-receiver.rb",
                          "agora/scripts/sonic-pi-stream", "kykeon/scripts/thread/chat-view.c"]:
             if relative not in tar.getnames():

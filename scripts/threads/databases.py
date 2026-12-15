@@ -56,6 +56,44 @@ def identity(root, kind, name):
     return f"{kind}/{name}/{stamp}"
 
 
+def database_metadata(root, args):
+    """Local operator metadata. The guest command dispatcher cannot call this entry point."""
+    root = root.resolve(strict=True)
+    if root.stat().st_uid != os.getuid():
+        raise ValueError("registry access denied")
+    catalog = root / "databases"
+    if catalog.is_symlink():
+        raise ValueError("invalid database catalog")
+
+    def visible(d):
+        files = (d / "volume", d / "grants.json")
+        return (
+            NAME.fullmatch(d.name)
+            and not d.is_symlink()
+            and d.is_dir()
+            and d.stat().st_uid == os.getuid()
+            and all(not f.is_symlink() and f.is_file() for f in files)
+        )
+
+    if args == ["list"]:
+        if not catalog.exists():
+            return []
+        return [{"id": str(d), "name": d.name} for d in sorted(catalog.iterdir()) if visible(d)]
+    if len(args) == 2 and args[0] == "schema" and NAME.fullmatch(args[1]):
+        d = catalog / args[1]
+        if visible(d):
+            with (d / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                result = engine().execute(
+                    d / "volume",
+                    "SELECT name FROM main.sqlite_schema WHERE type='table' "
+                    "AND name NOT GLOB 'sqlite_*' ORDER BY name",
+                    False,
+                )
+                return {"id": str(d), "tables": [row[0] for row in result["rows"]]}
+    raise ValueError("database unavailable")
+
+
 def command(root, args, principal=None, admin=False):
     if len(args) < 2 or not NAME.fullmatch(args[1]):
         raise ValueError(USAGE)
@@ -130,6 +168,9 @@ def command(root, args, principal=None, admin=False):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--operator"]:
+            print(json.dumps(database_metadata(Path(sys.argv[2]), sys.argv[3:])))
+            sys.exit(0)
         root, market, stamp = sys.argv[1:]
         principal = identity(Path(root), "market", market)
         if principal != f"market/{market}/{stamp}":

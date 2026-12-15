@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+from agent_names import canonical_agent
 import ci_queue
 import git_quota
 import plan
@@ -51,7 +52,7 @@ def locked(directory):
         if "decision" in state:
             finish_decision(directory, state)
             atomic(path, json.dumps(state))
-        if state.get("agent") == "mini-soma-agent":
+        if canonical_agent(state.get("agent")) == "gremlin":
             state["self_merge"] = False
         status = state.get("state")
         # Also repair retained plans from older releases or an interrupted transition.
@@ -297,7 +298,7 @@ def run_landing_ci(directory, number, commit, base, config):
 
 def commit_landing(directory, state, base, changes, title, note):
     gitdir = directory / "repo"
-    if state.get("agent") == "mini-soma-agent":
+    if canonical_agent(state.get("agent")) == "gremlin":
         if state.get("gitQuotaExceeded"):
             raise ValueError("gremlin Git object budget exceeded")
         charged = state.get("gitObjectBytesReserved", 0)

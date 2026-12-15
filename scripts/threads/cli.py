@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_names import canonical_agent
 import ci_queue
 import delegation
 import gizmo_rpc
@@ -59,7 +60,8 @@ def kept_workspace(path):
 
 
 def new(args):
-    gremlin = args.agent == "mini-soma-agent"
+    args.agent = canonical_agent(args.agent)
+    gremlin = args.agent == "gremlin"
     restricted = getattr(args, "untrusted_provider", False) or (gremlin and os.environ.get("MINI_SOMA_TRUST") == "untrusted")
     paths = getattr(args, "disclose", None) or []
     if getattr(args, "gremlin_provider", None) and not restricted:
@@ -89,7 +91,7 @@ def new(args):
             subprocess.run([runtime.SOURCE / "scripts/compute-hvt", "--check-host", host], check=True)
     if args.orchestrator and args.host in (None, "auto"):
         args.host = "local"
-    prefix = "gremlin-" if args.agent == "mini-soma-agent" else "thread-"
+    prefix = "gremlin-" if gremlin else "thread-"
     name = args.id or prefix + secrets.token_hex(5)
     dest = directory(name, existing=False)
     RUNS.mkdir(parents=True, exist_ok=True)
@@ -179,6 +181,10 @@ def new(args):
         except ValueError:
             shutil.rmtree(dest)
             raise
+        try:
+            runtime.publish_registry(dest.parent.parent)
+        except OSError as error:
+            print(f"Agora registry discovery: {error}", file=sys.stderr)
     print(name)
 
 
@@ -264,7 +270,7 @@ def cli():
     p.add_argument("--repo", type=Path, help="seed of the governed repository")
     p.add_argument("--goal", type=Path, help="default with --workspace: its GOAL.md")
     p.add_argument(
-        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "opencode", "prime", "mini-soma-agent", "sh"]
+        "--agent", required=True, type=canonical_agent, choices=["claude", "codex", "muse", "grok", "pi", "opencode", "prime", "gremlin", "sh"]
     )
     p.add_argument(
         "--workspace",
@@ -390,7 +396,7 @@ def thread_status(d, state):
     except (FileNotFoundError, ValueError):
         placement = {}
     return {
-        "id": state["id"], "agent": state["agent"], "state": state["state"],
+        "id": state["id"], "agent": canonical_agent(state["agent"]), "state": state["state"],
         "createdAt": timestamp(state.get("createdAt")), "startedAt": timestamp(started),
         "endedAt": timestamp(ended), "elapsedSeconds": elapsed,
         "totalRunSeconds": total,
@@ -479,7 +485,7 @@ def operate(args):
         if args.cmd in ("stop", "teardown") and state["state"] != "finished":
             state["state"] = "stopped"
         if args.cmd == "set":
-            if state.get("agent") == "mini-soma-agent" and args.self_merge == "on":
+            if canonical_agent(state.get("agent")) == "gremlin" and args.self_merge == "on":
                 raise ValueError("gremlin landings require independent review")
             for k in ("self_merge", "operator_edits"):
                 if getattr(args, k):
