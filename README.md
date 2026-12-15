@@ -346,6 +346,7 @@ There is no DNS (`--no-dns`), and other guests are unreachable because the
 allow-list holds only those two gateway ports. A CI guest has no model route
 and no endpoint at all.
 
+New markets share the registry’s CI slots with thread landings. Set `AGORA_CI_SLOTS` to change the concurrency limit (default two).
 The optional `--ci` command runs in a Kykeon shell guest, like an agent turn:
 the bid's checkout is copied into the guest workspace (`agent.sh sh
 --workspace-dir`), nothing comes back, and the guest's exit status is the

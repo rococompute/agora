@@ -74,6 +74,17 @@ class Queue(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"{n} tickets never appeared")
 
+    def test_market_command_shares_thread_slot_and_propagates_exit(self):
+        env = dict(self.env, AGORA_CI_SLOTS="1")
+        with ci_queue.slot():
+            proc = subprocess.Popen([sys.executable, THREADS / "ci_queue.py",
+                                     sys.executable, "-c", "raise SystemExit(17)"], env=env)
+            self.procs.append(proc)
+            self.wait_tickets(1)
+            self.assertIsNone(proc.poll())
+        self.assertEqual(proc.wait(timeout=10), 17)
+        self.assertEqual(ci_queue.status()["running"], 0)
+
     def test_first_come_first_served_within_the_slot_limit(self):
         names = [f"w{i}" for i in range(7)]
         for name in names:

@@ -143,7 +143,7 @@ def slot(still_waiting=lambda: True, waiting=lambda ahead: None):
         ticket.unlink()
         held.close()
         held = None
-        yield
+        yield taken
     finally:
         if held is not None:
             try:
@@ -169,3 +169,14 @@ def status():
             held.close()
     report["waiting"] = _ahead(queue, queue / "~")  # every live ticket
     return report
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) < 2:
+        sys.exit("usage: ci_queue.py PROGRAM [ARG ...]")
+    with slot() as lease:
+        if lease is not None:
+            # The CI supervisor owns this slot until it exits, including on a signal.
+            os.set_inheritable(lease.fileno(), True)
+        os.execvp(sys.argv[1], sys.argv[1:])

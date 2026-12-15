@@ -71,7 +71,11 @@ let prepare root market engine kykeon repo goal ci finish mode target pairs =
   let caps=List.map(fun(name,_)->`Assoc["name",str name;"sha256",str(sha(read(dir/"participants"/name/"workspace-token")))]) participants in
   write(dir/"capabilities.json") (json_text(`List caps));
   let helper=Resources.host() in
-  write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check "^Filename.quote kykeon^" \"$2\" \"$3\" "^Filename.quote(dir/"verification")^"\n");Unix.chmod(dir/"ci-runner") 0o755;
+  let queue = Filename.dirname (Resources.controller())/"scripts/threads/ci_queue.py" in
+  write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexport AGORA_HOME="^Filename.quote root^
+    "\nexec python3 "^Filename.quote queue^" "^Filename.quote helper^" check "^Filename.quote kykeon^
+    " \"$2\" \"$3\" "^Filename.quote(dir/"verification")^"\n");
+  Unix.chmod(dir/"ci-runner") 0o755;
   let launch=`Assoc["targetHost",str target;"mode",str mode;"engine",str engine;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
