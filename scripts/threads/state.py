@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import ci_queue
+import git_quota
 import plan
 import repository as repo
 
@@ -295,6 +296,19 @@ def submit(directory, request, schedule=None):
             )
         title = plan.line(request["title"])
         note = plan.line(request["note"])
+        if state.get("agent") == "mini-soma-agent":
+            if state.get("gitQuotaExceeded"):
+                raise ValueError("gremlin Git object budget exceeded")
+            charged = state.get("gitObjectBytesReserved", 0)
+            try:
+                charge = git_quota.reserve(gitdir, base, request["changes"], title, note,
+                                           git_quota.LIMIT - charged)
+            except OverflowError as error:
+                state.update(state="stopped", endedAt=time.time(), gitQuotaExceeded=True, summary=str(error))
+                atomic(directory / "thread.json", json.dumps(state))
+                raise ValueError(str(error)) from error
+            state["gitObjectBytesReserved"] = charged + charge
+            atomic(directory / "thread.json", json.dumps(state))
         commit = repo.commit_changes(gitdir, base, request["changes"], title, note)
         number = len(state["landings"]) + 1
         recorded = {

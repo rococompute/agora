@@ -44,3 +44,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result["state"] == "pending" and repository.head(repo) == base
     cli("merge", name, "1")
     assert repository.head(repo) == result["commit"]
+    # The counter is durable and shared by all submissions to this thread.
+    # The next request must stop before it creates even an unreachable blob.
+    from unittest.mock import patch
+    charged = json.loads(config.read_text())["gitObjectBytesReserved"]
+    objects = {p for p in (repo / "objects").rglob("*") if p.is_file()}
+    with patch.object(state.git_quota, "LIMIT", charged + 1):
+        try:
+            state.submit(directory, {"base": result["commit"], "title": "Next", "note": "Over budget",
+                                     "changes": {"more": {"mode": 0o100644, "data": "YQ=="}}})
+        except ValueError as error:
+            assert "object budget" in str(error)
+        else:
+            raise AssertionError("accepted over-budget landing")
+    assert json.loads(config.read_text())["state"] == "stopped"
+    assert objects == {p for p in (repo / "objects").rglob("*") if p.is_file()}
