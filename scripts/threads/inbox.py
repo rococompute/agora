@@ -15,6 +15,7 @@ import pi_mail
 import gizmo_rpc
 import orchestrate
 import repository
+import gremlin
 from plan import line, parse
 from state import landing, locked, save_plan, submit
 
@@ -95,6 +96,14 @@ class Request(BaseHTTPRequestHandler):
                 ("Bearer " + session[0]).encode(),
             ):
                 return self.reply(403, {"error": "invalid thread token"})
+            restricted = (self.server.directory / "gremlin-grant.json").is_file()
+            if restricted:
+                if self.command != "POST" or self.path != "/gremlin-submit":
+                    return self.reply(403, {"error": "restricted gremlin inbox"})
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= gremlin.REQUEST_BYTES:
+                    return self.reply(413, {"error": "invalid gremlin review size"})
+                return self.reply(200, gremlin.finish(self.server.directory, json.loads(self.rfile.read(length)), session[0]))
             if self.command == "POST" and self.path == "/gizmo-rpc":
                 return gizmo_rpc.serve(self, session)
             size = int(self.headers.get("Content-Length", "0"))

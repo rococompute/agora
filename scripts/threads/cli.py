@@ -22,6 +22,7 @@ import orchestrate
 import plan
 import repository
 import runtime
+from gremlin import grant as workspace_grant
 from state import atomic, decide, landing, locked, save_plan
 
 ROOT = Path(os.environ.get("AGORA_HOME", ".agora")).resolve()
@@ -56,6 +57,15 @@ def kept_workspace(path):
 
 def new(args):
     gremlin = args.agent == "mini-soma-agent"
+    restricted = getattr(args, "untrusted_provider", False) or (gremlin and os.environ.get("MINI_SOMA_TRUST") == "untrusted")
+    paths = getattr(args, "disclose", None) or []
+    if getattr(args, "gremlin_provider", None) and not restricted:
+        raise ValueError("--gremlin-provider requires --untrusted-provider")
+    if paths and not restricted:
+        raise ValueError("--disclose requires --untrusted-provider")
+    if restricted and (not gremlin or not args.repo or args.workspace or args.browser or
+                       getattr(args, "browser_host", None) or args.orchestrator or args.ci):
+        raise ValueError("restricted gremlins need a repository and an isolated review workspace")
     if gremlin and args.self_merge == "on":
         raise ValueError("gremlin landings require independent review")
     work = kept_workspace(args.workspace) if args.workspace else None
@@ -93,7 +103,11 @@ def new(args):
                 str(seed),
                 "HEAD:refs/heads/main",
             )
-            repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
+            if restricted:
+                manifest = workspace_grant(tmp / "repo", repository.head(tmp / "repo"), paths, goal)
+                atomic(tmp / "gremlin-grant.json", json.dumps(manifest))
+            else:
+                repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
         atomic(tmp / "GOAL.md", goal + "\n")
         kept_plan = work / "PLAN.md" if work else None
         if args.orchestrator and args.agent == "pi":
@@ -139,6 +153,9 @@ def new(args):
         if getattr(args, "delegated_worker", None):
             cfg["delegatedWorker"] = args.delegated_worker
             cfg["workerCapability"] = args.worker_capability
+        if restricted:
+            cfg["restrictedGremlin"] = True
+            cfg["gremlinProvider"] = getattr(args, "gremlin_provider", None) or "chatgpt"
         atomic(tmp / "thread.json", json.dumps(cfg))
         if dest.exists():
             raise ValueError("runtime id already exists")
@@ -210,6 +227,9 @@ def cli():
     p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
+    p.add_argument("--gremlin-provider", choices=["chatgpt", "deepseek"], help="restricted guest broker route")
+    p.add_argument("--untrusted-provider", action="store_true", help="use the restricted gremlin guest")
+    p.add_argument("--disclose", action="append", metavar="PATH", help="allow provider access to this tracked text file")
     p.add_argument("--self-merge", choices=["on", "off"])
     p.add_argument("--operator-edits", choices=["on", "off"], default="on")
     for name in (

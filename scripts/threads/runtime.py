@@ -141,7 +141,12 @@ def vm(d, cfg, endpoint, inbox=None):
             ]
         else:
             workspace = ["--workspace-dir", str(desk)]
-            stage_repository(d, desk, cache)
+            if cfg.get("restrictedGremlin"):
+                config_dir = stage / "overlay/etc/kykeon"
+                config_dir.mkdir(parents=True)
+                shutil.copyfile(d / "gremlin-grant.json", config_dir / "gremlin.json")
+            else:
+                stage_repository(d, desk, cache)
         provider = cfg["agent"]
         args = {
             "claude": ["--dangerously-skip-permissions"],
@@ -159,14 +164,17 @@ def vm(d, cfg, endpoint, inbox=None):
             args += ["--system-prompt", "/etc/kykeon/gizmo-system.md"]
             if (kept.root / "INSTRUCTIONS.md").is_file():
                 args += ["--append-system-prompt", "/home/agent/work/INSTRUCTIONS.md"]
-        elif provider != "sh":
+        elif provider != "sh" and not cfg.get("restrictedGremlin"):
             args += [
                 "Read INSTRUCTIONS.md and GOAL.md, then run plan and continue the thread."
             ]
         elif cfg.get("sh_command"):
             args += ["-c", cfg["sh_command"]]
         env = dict(cfg.get("env") or {})
-        if not kept and provider != "sh":
+        if cfg.get("restrictedGremlin"):
+            env["MINI_SOMA_TRUST"] = "untrusted"
+            env["KYKEON_GREMLIN_PROVIDER"] = cfg.get("gremlinProvider", "chatgpt")
+        elif not kept and provider != "sh":
             env["AGORA_THREAD_GOAL"] = "1"
         participant = d / "participants" / provider
         participant.mkdir(parents=True, exist_ok=True)
@@ -302,6 +310,10 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
 
     while json.loads((d / "thread.json").read_text())["state"] == "running":
         if not alive():
+            if cfg.get("restrictedGremlin"):
+                with locked(d) as state:
+                    if state["state"] == "running":
+                        state.update(state="stopped", summary="Restricted guest exited before submitting a review.")
             break
         time.sleep(0.3)
     if getattr(inbox, "kept", None) and alive():

@@ -283,6 +283,24 @@ def run_landing_ci(directory, number, commit, base, config):
     return complete_landing(directory, number, commit, base, passed, output)
 
 
+def commit_landing(directory, state, base, changes, title, note):
+    gitdir = directory / "repo"
+    if state.get("agent") == "mini-soma-agent":
+        if state.get("gitQuotaExceeded"):
+            raise ValueError("gremlin Git object budget exceeded")
+        charged = state.get("gitObjectBytesReserved", 0)
+        try:
+            charge = git_quota.reserve(gitdir, base, changes, title, note,
+                                       git_quota.LIMIT - charged)
+        except OverflowError as error:
+            state.update(state="stopped", endedAt=time.time(), gitQuotaExceeded=True, summary=str(error))
+            atomic(directory / "thread.json", json.dumps(state))
+            raise ValueError(str(error)) from error
+        state["gitObjectBytesReserved"] = charged + charge
+        atomic(directory / "thread.json", json.dumps(state))
+    return repo.commit_changes(gitdir, base, changes, title, note)
+
+
 def submit(directory, request, schedule=None):
     gitdir = directory / "repo"
     with locked(directory) as state:
@@ -296,20 +314,7 @@ def submit(directory, request, schedule=None):
             )
         title = plan.line(request["title"])
         note = plan.line(request["note"])
-        if state.get("agent") == "mini-soma-agent":
-            if state.get("gitQuotaExceeded"):
-                raise ValueError("gremlin Git object budget exceeded")
-            charged = state.get("gitObjectBytesReserved", 0)
-            try:
-                charge = git_quota.reserve(gitdir, base, request["changes"], title, note,
-                                           git_quota.LIMIT - charged)
-            except OverflowError as error:
-                state.update(state="stopped", endedAt=time.time(), gitQuotaExceeded=True, summary=str(error))
-                atomic(directory / "thread.json", json.dumps(state))
-                raise ValueError(str(error)) from error
-            state["gitObjectBytesReserved"] = charged + charge
-            atomic(directory / "thread.json", json.dumps(state))
-        commit = repo.commit_changes(gitdir, base, request["changes"], title, note)
+        commit = commit_landing(directory, state, base, request["changes"], title, note)
         number = len(state["landings"]) + 1
         recorded = {
             "id": number,

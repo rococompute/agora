@@ -374,6 +374,7 @@ def dispatch(thread, held, args, request):
 def threads(thread, held, sub, rest, request):
     if sub == "new":
         found, extra = options(rest, {
+            "--untrusted-provider": "bool", "--disclose": "many", "--gremlin-provider": "value",
             "--repo": "value", "--goal": "value", "--agent": "value", "--id": "value",
             "--ci": "value", "--browser": "bool", "--self-merge": "value",
         })
@@ -387,6 +388,12 @@ def threads(thread, held, sub, rest, request):
             repo, goal = seeded(found, request, Path(tmp))
             argv = ["thread", "new", "--repo", repo, "--goal", goal,
                     "--agent", found["--agent"]]
+            if found.get("--untrusted-provider"):
+                argv.append("--untrusted-provider")
+            for path in found.get("--disclose", []):
+                argv += ["--disclose", path]
+            if "--gremlin-provider" in found:
+                argv += ["--gremlin-provider", found["--gremlin-provider"]]
             if "--self-merge" in found:
                 argv += ["--self-merge", found["--self-merge"]]
             if "--id" in found:
