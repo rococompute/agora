@@ -78,17 +78,23 @@ let unattended ~now ~started inbox =
 
 let kill market participant = tmux ["kill-session";"-t";"="^session market participant] >|= fun _->()
 
+let save_screen run market participant =
+  tmux ["capture-pane";"-p";"-J";"-S";"-5000";"-t";target market participant] >|= fun r ->
+  if r.code=0 && Sys.file_exists run then write (run/"console.log") r.stdout
+
 let stop_all root market =
   let c=Resources.config root market in
   if not(enabled c) then Lwt.return_unit else
   Yojson.Safe.Util.to_list(field "participants" c) |>
-  Lwt_list.iter_s (fun j->kill market (string(field "name" j)))
+  Lwt_list.iter_s (fun j ->
+    let name=string(field "name" j) in
+    save_screen (Resources.runtime root market/"participants"/name/"durable") market name >>= fun () ->
+    kill market name)
 
 (* Keep what the screen showed (with its scrollback) when a session ends,
    like a disposable turn's console.log; the rootfs goes. *)
 let finish run provider market participant =
-  tmux ["capture-pane";"-p";"-J";"-S";"-5000";"-t";target market participant] >>= fun r ->
-  if r.code=0 then write (run/"console.log") r.stdout;
+  save_screen run market participant >>= fun () ->
   kill market participant >|= fun () ->
   let rootfs=run/(provider^"-run.tar") in if Sys.file_exists rootfs then Sys.remove rootfs
 
@@ -99,9 +105,10 @@ let run root market participant =
   let member=match List.find_opt(fun j->string(field "name" j)=participant)
       (Yojson.Safe.Util.to_list(field "participants" c)) with Some j->j | None->fail "unknown participant" in
   let provider=canonical_agent (string(field "provider" member)) in
-  let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: market-inbox wait 90" in
+  let wait_seconds=if provider="gremlin" then "20" else "90" in
+  let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: market-inbox wait "^wait_seconds in
   let monopoly = List.length (Yojson.Safe.Util.to_list (field "participants" c)) = 1 in
-  let per_request = monopoly || List.mem provider ["pi";"gremlin"] in
+  let per_request = monopoly || provider = "pi" in
   let args = interactive provider @ (if per_request then [] else [prompt]) in
   let dir=Resources.runtime root market/"participants"/participant in
   let desk=dir/"desk" and run=dir/"durable" in
@@ -109,6 +116,7 @@ let run root market participant =
   if Sys.file_exists (run/"console.log") then Unix.rename (run/"console.log") (dir/"durable-previous.log");
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
   let template=read(Filename.dirname(Resources.controller())/(if per_request then "prompts/monopoly.md" else "prompts/diplomat.md")) in
+  let template=replace_all template "{{WAIT_SECONDS}}" wait_seconds in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
   let token=Market.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
@@ -180,7 +188,13 @@ let attach root market participant =
       let dir = Resources.runtime root market/"participants"/participant in
       Unix.execvp "python3" [|"python3";script;dir;string (field "provider" m)|]
     | _ -> Lwt.return ["logs"]
-  end else
+  end else if List.exists (fun m -> string(field "name" m)=participant &&
+      canonical_agent (string(field "provider" m))="gremlin")
+      (Yojson.Safe.Util.to_list(field "participants" c)) then
+    let script=Filename.dirname(Resources.controller())/"scripts"/"watch-durable-gremlin" in
+    let dir=Resources.runtime root market/"participants"/participant in
+    Unix.execvp "python3" [|"python3";script;dir;tmux_path();session market participant|]
+  else
   let say s=print_string s;flush stdout in
   let rec loop waiting =
     if not(Sys.file_exists(Resources.runtime root market)) then fail "%s was torn down: there is nothing more to show" market;

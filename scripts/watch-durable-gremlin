@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Keep a Gremlin market pane open across VM lifetimes."""
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+directory = Path(sys.argv[1])
+tmux, session = sys.argv[2:]
+last = None
+while directory.is_dir():
+    capture = subprocess.run(
+        [tmux, "-L", "agora", "capture-pane", "-p", "-S", "-50", "-t", "=" + session + ":"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    if capture.returncode == 0:
+        status, data = "Live", capture.stdout
+    else:
+        status, data = "Offline", b""
+        for log in (directory / "durable/console.log", directory / "durable-previous.log"):
+            try:
+                with log.open("rb") as source:
+                    source.seek(max(0, source.seek(0, 2) - 32768))
+                    data = source.read()
+                break
+            except FileNotFoundError:
+                continue
+    lines = data.decode(errors="replace").rstrip().splitlines()[-90:]
+    # Neither a guest nor its saved console may send terminal control codes.
+    body = "\n".join(re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", line) for line in lines)
+    screen = f"{body}\n[agora] {directory.name} · {status}"
+    if screen != last:
+        print(("\x1b[H\x1b[2J" if sys.stdout.isatty() else "") + screen, flush=True)
+        last = screen
+    time.sleep(1)
