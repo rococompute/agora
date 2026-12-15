@@ -16,11 +16,13 @@ GW = os.environ.get("KYKEON_GATEWAY", "192.168.105.1")
 def broker(tokens, provider):
     turns = [
         (None, "list"),
-        ("greeting.txt", "read\n/etc/mini-soma.cap"),
+        ("greeting.txt", "grep\nhello"),
+        ("greeting.txt: hello", "read\n/etc/mini-soma.cap"),
         ("Unknown disclosed file.", "shell\necho unexpected"),
         ("Invalid tool or arguments.", "read\ngreeting.txt"),
-        ("hello", "write\ngreeting.txt\nhello reviewed"),
-        ("Saved.", "submit"),
+        ("hello", "apply_patch\n*** Begin Patch\n*** Update File: greeting.txt\n@@\n-hello\n+hello reviewed\n*** End Patch"),
+        ("Patched.", "diff"),
+        ("greeting.txt", "submit"),
     ]
 
     class Handler(BaseHTTPRequestHandler):
@@ -96,7 +98,7 @@ def check(provider):
             result, = json.loads(cli("thread", "pending", name, "--json"))
             assert result["state"] == "pending" and "+hello reviewed" in result["diff"]
             assert subprocess.check_output(["git","-C",directory / "repo","show","main:greeting.txt"]) == b"hello"
-            print("Restricted guest completed six model turns and left one pending diff.")
+            print("Restricted guest completed eight model turns (list, regex grep, confined read, rejected shell, read, Codex apply_patch, diff, submit) and left one pending diff.")
         finally:
             try:
                 if (registry / "runtime" / name / "thread.json").is_file():
