@@ -22,7 +22,10 @@ def broker(tokens, provider):
         ("Invalid tool or arguments.", "read\ngreeting.txt"),
         ("hello", "apply_patch\n*** Begin Patch\n*** Update File: greeting.txt\n@@\n-hello\n+hello reviewed\n*** End Patch"),
         ("Patched.", "diff"),
-        ("greeting.txt", "submit"),
+        ("greeting.txt", "status"),
+        ("!jj not available.", "log"),
+        ("!jj not available.", "check\ngreeting.txt"),
+        ("!soma checker not available.", "submit"),
     ]
 
     class Handler(BaseHTTPRequestHandler):
@@ -36,7 +39,10 @@ def broker(tokens, provider):
             i = len(history) // 2
             expected, command = turns[i]
             if expected:
-                assert history[-1]["content"] == expected, data
+                if expected.startswith("!"):
+                    assert history[-1]["content"] != expected[1:], data
+                else:
+                    assert history[-1]["content"] == expected, data
             message = {"type": "message", "role": "assistant", "content": [
                 {"type": "output_text", "text": "```tool\n" + command + "\n```"}]}
             event = {"type": "response.completed", "response": {"status": "completed", "output": [message]}}
@@ -98,7 +104,7 @@ def check(provider):
             result, = json.loads(cli("thread", "pending", name, "--json"))
             assert result["state"] == "pending" and "+hello reviewed" in result["diff"]
             assert subprocess.check_output(["git","-C",directory / "repo","show","main:greeting.txt"]) == b"hello"
-            print("Restricted guest completed eight model turns (list, regex grep, confined read, rejected shell, read, Codex apply_patch, diff, submit) and left one pending diff.")
+            print("Restricted guest completed eleven model turns (list, regex grep, confined read, rejected shell, read, Codex apply_patch, diff, jj status, jj log, soma check, submit) and left one pending diff.")
         finally:
             try:
                 if (registry / "runtime" / name / "thread.json").is_file():
