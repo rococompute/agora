@@ -24,6 +24,7 @@ import pi_mail
 import repository
 from inbox import Inbox, Keyboard
 from state import atomic, locked
+import console_quota
 
 SOURCE = Path(__file__).resolve().parents[2]
 COMMAND = Path(__file__).with_name("cli.py")
@@ -121,7 +122,9 @@ def serve(d):
 
 def vm(d, cfg, endpoint, inbox=None):
     log = d / "console.log"
-    if log.exists():
+    if cfg.get("agent") == "mini-soma-agent":
+        console_quota.rotate(d)
+    elif log.exists():
         log.replace(d / "durable-previous.log")
     kept = getattr(inbox, "kept", None)
     with tempfile.TemporaryDirectory(dir=d) as tmp:

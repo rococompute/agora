@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/threads"))
-from console_quota import capture
+from console_quota import capture, rotate
 
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
@@ -18,3 +18,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert log.read_bytes() == b"1234" and json.loads(state.read_text())["state"] == "running"
     capture(directory, io.BytesIO(b"x" * 5000), limit=4)
     assert log.read_bytes() == b"1234" and json.loads(state.read_text())["state"] == "stopped"
+
+    log.write_bytes(b"previously unbounded")
+    rotate(directory, limit=4)
+    assert (directory / "durable-previous.log").read_bytes() == b"nded"
+    assert not log.exists()
