@@ -73,7 +73,7 @@ def registry_temp(config, registry):
         if parent != mount:
             volume_directory(mount, parent)
         registry.mkdir(mode=0o700, exist_ok=True)
-    directory = volume_directory(mount, registry) / 'tmp'
+    directory = (mount if registry.resolve() == mount else volume_directory(mount, registry)) / 'tmp'
     directory.mkdir(mode=0o700, exist_ok=True)
     return volume_directory(mount, directory)
 

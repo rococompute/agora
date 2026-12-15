@@ -44,6 +44,7 @@ case $(uname) in
 esac
 mounted=yes
 "$tools/host-volume" bind "$mount" --limit-mib 64 --reserve-mib 8
+"$tools/host-volume" registry-temp "$mount"
 mkdir "$mount/registry"
 "$tools/host-volume" registry-temp "$mount/registry"
 if "$tools/host-volume" registry-temp "$work/home"; then exit 1; fi

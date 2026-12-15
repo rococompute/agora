@@ -32,7 +32,10 @@ to a single transfer. Guest RAM budgets are independent.
    hidden files. Keep registries in separate subdirectories of MOUNT and put
    the entire runner tree in `MOUNT/runner` (including `images` and
    `image-cache`). Preserve the old paths used by Agora, C12 and SSH with
-   mount mappings or symlinks. Verify existing registry discovery IDs and saved
+   mount mappings or symlinks. On Linux use a bind mount if the Solo5 tender's
+   compiled memory-ledger directory is the runner directory. Solo5 opens that
+   directory with O_NOFOLLOW. The coordinator registry can itself be the
+   mountpoint to preserve its canonical discovery path. Verify existing registry discovery IDs and saved
    paths before resuming clients. Check for nested mounts and symlinks leading
    outside the volume. Operator-maintained source checkouts, explicit external
    workspaces and independent build or system logs consume space wherever
