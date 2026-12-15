@@ -34,7 +34,7 @@ FRAME = 64 * 1024 * 1024
 ENTRIES = 4096
 TOTAL = 48 * 1024 * 1024
 PER_FILE = 8 * 1024 * 1024
-HOST_ONLY = (".git", ".jj")
+HOST_ONLY = (".git", ".jj", ".gremlin-sessions")
 SOURCES = "rococompute"
 CONFLICTS = ".conflicts"
 

@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import orchestrate
+from agent_names import canonical_agent
 
 SOCKET = "gizmo-rpc.sock"
 MAX_COMMAND = 256 * 1024
@@ -23,7 +24,8 @@ def authorized(directory, state):
     return (
         directory.parent == orchestrate.ROOT / "runtime"
         and state.get("id") == directory.name
-        and state.get("agent") == "pi"
+        and canonical_agent(state.get("agent")) in ("pi","gremlin")
+        and not state.get("restrictedGremlin")
         and bool(state.get("workspace"))
     )
 
@@ -61,7 +63,7 @@ def serve(request, session):
     inbox = request.server
     directory = inbox.directory
     if not active(directory) or not inbox.rpc_lock.acquire(blocking=False):
-        return request.reply(403, {"error": f"Pi relay unavailable for {directory.name}"})
+        return request.reply(403, {"error": f"Chat relay unavailable for {directory.name}"})
     try:
         # The supervisor works in its mode-0700 runtime directory. Use a short
         # relative path because macOS limits sockaddr_un to 104 bytes.
@@ -76,8 +78,12 @@ def serve(request, session):
                 request.end_headers()
                 request.wfile.flush()
                 request.close_connection = True
-                pump(request.connection, listener, lambda: inbox.session is session and active(directory),
-                     lambda: inbox.mail_busy)
+                allowed = lambda: inbox.session is session and active(directory)
+                if canonical_agent(json.loads((directory/"thread.json").read_text())["agent"]) == "gremlin":
+                    import gremlin_chat
+                    gremlin_chat.serve(request.connection,listener,inbox,allowed,command)
+                else:
+                    pump(request.connection,listener,allowed,lambda: inbox.mail_busy)
             finally:
                 path.unlink(missing_ok=True)
     finally:

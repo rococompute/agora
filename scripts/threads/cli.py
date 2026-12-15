@@ -21,6 +21,7 @@ from agent_names import canonical_agent
 import ci_queue
 import delegation
 import gizmo_rpc
+import pi_mail
 import orchestrate
 import plan
 import repository
@@ -119,7 +120,7 @@ def new(args):
                 repository.snapshot(tmp / "repo", repository.head(tmp / "repo"))
         atomic(tmp / "GOAL.md", goal + "\n")
         kept_plan = work / "PLAN.md" if work else None
-        if args.orchestrator and args.agent == "pi":
+        if args.orchestrator and args.agent in ("pi","gremlin"):
             atomic(tmp / "SYSTEM.md", goal + "\n")
         elif kept_plan and kept_plan.is_file():
             plan.parse(kept_plan.read_text())  # refuse a plan the command can't edit
@@ -312,7 +313,7 @@ def cli():
         p = sub.add_parser(name)
         p.add_argument("id")
         if name == "start":
-            p.add_argument("--rpc", action="store_true", help="enable chat RPC for this Pi workspace")
+            p.add_argument("--rpc", action="store_true", help="enable chat RPC for this Pi or Gremlin workspace")
         if name == "plan":
             p.add_argument("--edit", action="store_true")
         if name == "pending":
@@ -322,6 +323,7 @@ def cli():
         if name == "reject":
             p.add_argument("reason")
         if name == "set":
+            p.add_argument("--agent", choices=["pi", "gremlin"], help="switch a stopped chat workspace in place")
             p.add_argument("--self-merge", choices=["on", "off"])
             p.add_argument("--operator-edits", choices=["on", "off"])
     p = sub.add_parser("sonic-pi", help="configure this Pi thread's host audio library")
@@ -357,7 +359,7 @@ def cli():
                 if s["state"] == "running":
                     runtime.launch(d)
         return
-    if args.cmd in ("start", "stop", "teardown", "sonic-pi"):
+    if args.cmd in ("start", "stop", "teardown", "sonic-pi", "set"):
         with lifecycle():
             operate(args)
         if args.cmd == "start":
@@ -470,13 +472,15 @@ def operate(args):
         return
     with locked(d) as state:
         if args.cmd == "start":
+            if state.get("orchestrator") and canonical_agent(state["agent"]) == "gremlin":
+                args.rpc = True
             if args.rpc and not gizmo_rpc.authorized(d, state):
-                raise ValueError("RPC requires a named Pi workspace")
+                raise ValueError("RPC requires a trusted Pi or Gremlin workspace")
             if state["state"] == "running" and args.rpc and not state.get("rpc"):
                 raise ValueError("stop the thread before switching its UI to RPC")
             if state["state"] != "running":
                 state["rpc"] = args.rpc
-            if state["state"] != "running" and (state.get("orchestrator") or args.rpc) and state["agent"] == "pi":
+            if state["state"] != "running" and (state.get("orchestrator") or args.rpc) and canonical_agent(state["agent"]) in ("pi","gremlin"):
                 if not (d / "SYSTEM.md").exists():
                     atomic(d / "SYSTEM.md", (d / "GOAL.md").read_text())
                 if (d / "PLAN.md").exists():
@@ -485,6 +489,24 @@ def operate(args):
         if args.cmd in ("stop", "teardown") and state["state"] != "finished":
             state["state"] = "stopped"
         if args.cmd == "set":
+            if args.agent and args.agent != canonical_agent(state["agent"]):
+                if state["state"] != "stopped" or runtime.running(d) or not gizmo_rpc.authorized(d, state):
+                    raise ValueError("switch agents on a stopped, trusted Pi or Gremlin workspace")
+                if state.get("sonicPi") and args.agent == "gremlin":
+                    raise ValueError("disable the Pi audio capability before switching agents")
+                if pi_mail.enabled(ROOT, d.name):
+                    with pi_mail.store(ROOT) as db:
+                        owner = (d.name, pi_mail.incarnation(ROOT, state)["createdAt"])
+                        claimed = db.execute(
+                            """SELECT 1 FROM pi_mail WHERE target=? AND generation=?
+                               AND session IS NOT NULL AND answer IS NULL LIMIT 1""", owner
+                        ).fetchone()
+                        if claimed:
+                            raise ValueError("finish claimed mailbox turns before switching agents")
+                state["agent"] = args.agent
+                if args.agent == "gremlin":
+                    state["self_merge"] = False
+                    state["importPiHistory"] = True
             if canonical_agent(state.get("agent")) == "gremlin" and args.self_merge == "on":
                 raise ValueError("gremlin landings require independent review")
             for k in ("self_merge", "operator_edits"):

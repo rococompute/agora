@@ -331,8 +331,8 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
     guest_options = []
     if cfg.get("rpc"):
         if not gizmo_rpc.active(d):
-            raise ValueError("RPC requires a running Pi workspace")
-        args = ["--mode", "rpc", *args]
+            raise ValueError("RPC requires a running chat workspace")
+        args = ["--rpc-worker"] if provider == "gremlin" else ["--mode", "rpc", *args]
     root = d.parent.parent
     if provider == "pi" and cfg.get("sonicPi"):
         ext = stage / "overlay/etc/agora-sonic.mjs"

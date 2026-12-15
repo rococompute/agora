@@ -1,4 +1,5 @@
 """Authenticated mail routing and the durable Pi turn / SMTP outbox."""
+import hashlib
 import json
 import re
 import subprocess
@@ -145,7 +146,11 @@ def save_session(db, cfg, data):
                (cfg["id"],cfg["createdAt"],session,snapshot))
 
 
-def originate(db, root, cfg, data):
+def gremlin_session(cfg):
+    return "gremlin-" + hashlib.sha256(f"{cfg['id']}/{cfg['createdAt']}".encode()).hexdigest()[:32] + ".jsonl"
+
+
+def originate(db, root, cfg, data, gremlin=False):
     fields = ("recipient", "subject", "body", "request_id")
     if not all(isinstance(data.get(key), str) for key in fields):
         raise ValueError("mail.send requires string recipient, subject, body and request_id")
@@ -173,12 +178,13 @@ def originate(db, root, cfg, data):
     refs = ""
     if parent:
         incoming = db.execute("""SELECT refs FROM pi_mail WHERE target=? AND generation=?
-            AND session=? AND address=? AND recipient=? AND mid=?""",
-            (*owner,data["session"],recipient,sender,parent)).fetchone()
+            AND (session=? OR ?) AND address=? AND recipient=? AND mid=?""",
+            (*owner,data["session"],gremlin and cfg.get("importPiHistory",False),recipient,sender,parent)).fetchone()
         if not incoming:
             raise ValueError("unknown reply in this Pi conversation")
         refs = incoming["refs"]
-    save_session(db,cfg,data)
+    if not gremlin:
+        save_session(db,cfg,data)
     mid = f"<{uuid.uuid4().hex}@agora.localhost>"
     db.execute("""INSERT INTO pi_outgoing
         (target,generation,request,sender,recipient,subject,body,session,mid,parent,refs)
@@ -217,6 +223,8 @@ def runtime(root, cfg, operation, data):
                        (data.get("turn"), *owner))
             return {}
         if mini:
+            if operation == "send" and cfg.get("rpc") and cfg.get("workspace") and not cfg.get("restrictedGremlin"):
+                return originate(db,root,cfg,dict(data,session=gremlin_session(cfg)),gremlin=True)
             if operation == "inbox":
                 rows = db.execute("""SELECT turn,subject,address FROM pi_mail
                     WHERE target=? AND generation=? ORDER BY rowid DESC LIMIT 50""", owner)
