@@ -34,8 +34,8 @@ let prepare root market engine kykeon repo goal ci finish mode target pairs =
   if participants=[] then fail "Market requires at least one participant";
   if not(List.mem mode ["durable";"disposable"]) then fail "unknown agent mode: %s" mode;
   if mode="durable" then List.iter (fun (_,provider)->
-    if not(List.mem provider ["claude";"codex";"grok";"muse"]) then
-      fail "%s requires --disposable-agents; persistent sessions support claude, codex, grok, and muse" provider) participants;
+    if not(List.mem provider ["claude";"codex";"grok";"muse";"pi";"mini-soma-agent"]) then
+      fail "%s requires --disposable-agents; persistent sessions support claude, codex, grok, muse, pi, and mini-soma-agent" provider) participants;
   let names=List.map fst participants in
   if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
   let dir=run root market in

@@ -33,7 +33,9 @@ let interactive provider = match provider with
   | "codex" -> ["--dangerously-bypass-approvals-and-sandbox"]
   | "grok" -> []
   | "muse" -> ["--yolo"]
-  | p -> fail "%s has no durable session yet (durable agents: claude, codex, grok, muse)" p
+  | "pi" -> ["--print";"--no-session"]
+  | "mini-soma-agent" -> []
+  | p -> fail "%s has no durable session" p
 
 let replace_all s sub by =
   let n=String.length sub and b=Buffer.create (String.length s) in
@@ -99,18 +101,19 @@ let run root market participant =
   let provider=string(field "provider" member) in
   let prompt="Read /home/agent/work/INSTRUCTIONS.md: it is your job, as "^participant^"'s diplomat. Follow it now, starting with: market-inbox wait 90" in
   let monopoly = List.length (Yojson.Safe.Util.to_list (field "participants" c)) = 1 in
-  let args = interactive provider @ (if monopoly then [] else [prompt]) in
+  let per_request = monopoly || List.mem provider ["pi";"mini-soma-agent"] in
+  let args = interactive provider @ (if per_request then [] else [prompt]) in
   let dir=Resources.runtime root market/"participants"/participant in
   let desk=dir/"desk" and run=dir/"durable" in
   (* a restart keeps the screen of the session before it, for why it died *)
   if Sys.file_exists (run/"console.log") then Unix.rename (run/"console.log") (dir/"durable-previous.log");
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
-  let template=read(Filename.dirname(Resources.controller())/(if monopoly then "prompts/monopoly.md" else "prompts/diplomat.md")) in
+  let template=read(Filename.dirname(Resources.controller())/(if per_request then "prompts/monopoly.md" else "prompts/diplomat.md")) in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
   let token=Market.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if monopoly then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if per_request then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
     "--market-database";string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c));
     "--market-token-file";Resources.runtime root market/"participants"/participant/"workspace-token";
     "--market-inbox";inbox;"--market-inbox-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
@@ -120,7 +123,7 @@ let run root market participant =
      the server match a `pkill -f` aimed at C12's bundle (c12-install.sh) *)
   let env=run/"session.env" in
   write env (String.concat "" (List.filter_map (fun k->Option.map (fun v->"export "^k^"="^Filename.quote v^"\n") (Sys.getenv_opt k))
-      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"AGORA_HOME";"AGORA_COMPUTE_HVT";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
+      ["PATH";"HOME";"USER";"LANG";"TMPDIR";"AGORA_HOME";"AGORA_COMPUTE_HVT";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"KYKEON_PI_PROVIDER";"KYKEON_PI_MODEL";"MINI_SOMA_TRUST";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
        "KYKEON_HVT";"KYKEON_AGENT_MEMORY_MIB";"KYKEON_BUILD_MEMORY_MIB";"BROWSER_MEMORY_MIB";"BROWSER_PUBLIC_WEB";"BROWSER_HOST_ACCESS";
        "KYKEON_VMNET";"BROWSER_IMAGE";"BROWSER_ROOTFS";"KYKEON_BROWSER_REPO";"KYKEON_BROWSER_SUBNET";"SOLO5_VMNET_POOL_SIZE";"SOLO5_VMNET_POOL_DIR"]));
   let target_env=Resources.placement_env c |> List.map(fun(k,v)->"export "^k^"="^Filename.quote v^" && ") |> String.concat "" in

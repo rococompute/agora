@@ -45,8 +45,9 @@ with tempfile.TemporaryDirectory(prefix="agora-lifecycle-") as tmp:
         assert not (root / "state/runtime/bad").exists()
 
     for market, flags in [("complete", []), ("standing", ["--durable"]), ("alias", ["--indefinite"])]:
+        providers = ("pi", "mini-soma-agent") if market == "standing" else ("claude", "codex")
         cli("market", "create", market, "--repo", seed, "--goal", seed / "GOAL.md",
-            "--participant", "one=claude", "--participant", "two=codex", *flags)
+            "--participant", "one=" + providers[0], "--participant", "two=" + providers[1], *flags)
         runtime = root / "state/runtime" / market
         assert json.loads((runtime / "launch.json").read_text())["mode"] == "durable"
         assert str(json.loads((runtime / "net/one/genesis.json").read_text())["params"]["finish"]) == ("0" if flags else "1")
