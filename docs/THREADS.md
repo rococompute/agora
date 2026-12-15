@@ -162,6 +162,21 @@ land --title "Add the --dry-run flag" "what changed and how it was checked"
      for the operator. The agent can keep working on other plan items,
      stacked on its own pending work or not.
 
+Every thread in a registry shares its CI slots: `AGORA_CI_SLOTS` CI
+guests at a time (default 2; `0` for no limit), set in the environment
+that runs Agora maintenance and thread commands. Landings take free slots
+first come, first served, so a later landing never runs ahead of an
+earlier one. Each check still gets its own fresh guest. While a landing
+waits, it stays `ci` and `land --status N` prints its place in line, for
+example `Waiting for a shared CI slot: 2 landings ahead.` The wait does not
+count against the CI guest's time limit. Stopping or tearing down the
+thread ends the wait and fails the landing; a finished thread's last
+landing keeps its place. `agora thread ci-queue` prints the slot count and
+how many checks are running and waiting. The queue lives in
+`AGORA_HOME/ci-queue`; point `AGORA_CI_QUEUE` at one directory to share
+slots between registries on the same host. A supervisor that dies gives
+back its place and its slot.
+
 The operator handles pending landings:
 
 ```sh

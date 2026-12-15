@@ -15,6 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import ci_queue
 import delegation
 import gizmo_rpc
 import orchestrate
@@ -238,8 +239,12 @@ def cli():
         if name == "set":
             p.add_argument("--self-merge", choices=["on", "off"])
             p.add_argument("--operator-edits", choices=["on", "off"])
+    sub.add_parser("ci-queue", help="the shared CI slots: slots, running and waiting")
     sub.add_parser("_maintain")
     args = parser.parse_args()
+    if args.cmd == "ci-queue":
+        print(json.dumps(ci_queue.status()))
+        return
     if args.cmd == "new":
         with lifecycle():
             return new(args)

@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+import ci_queue
 import plan
 import repository as repo
 
@@ -227,18 +228,53 @@ def complete_landing(directory, number, commit, base, passed, output):
         return dict(item)
 
 
+def queue_note(directory, number, note):
+    """Shows a landing waiting for a shared CI slot (ci_queue.py) where
+    land --status prints its output."""
+    with locked(directory) as state:
+        item = landing(state, number)
+        if item["state"] == "ci":
+            item["output"] = note
+
+
+def waiting_note(ahead):
+    if ahead == 0:
+        return "Waiting for a shared CI slot: next in line."
+    return f"Waiting for a shared CI slot: {ahead} landing{'s' if ahead != 1 else ''} ahead."
+
+
 def run_landing_ci(directory, number, commit, base, config):
     passed, output = False, ""
     gitdir = directory / "repo"
+    noted = False
+
+    def waiting(ahead):
+        nonlocal noted
+        noted = True
+        queue_note(directory, number, waiting_note(ahead))
+
+    def still_waiting():
+        # an operator stop or teardown ends the wait; a finished thread's
+        # last landing still gets its turn
+        return json.loads((directory / "thread.json").read_text())["state"] != "stopped"
+
     try:
-        with tempfile.TemporaryDirectory(dir=directory) as tmp:
-            work = Path(tmp) / "work"
-            work.mkdir()
-            repo.materialize(repo.snapshot(gitdir, commit), work)
-            if config["ci"]:
-                passed, output = run_ci(config["launcher"], work, tmp, config["ci"], config.get("targetHost", "auto"))
-            else:
-                passed = True
+        # landings with CI take turns for the registry's shared CI slots;
+        # the wait doesn't count against the CI guest's time limit
+        turn = ci_queue.slot(still_waiting, waiting) if config["ci"] else contextlib.nullcontext()
+        with turn:
+            if noted:
+                queue_note(directory, number, "")
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                work = Path(tmp) / "work"
+                work.mkdir()
+                repo.materialize(repo.snapshot(gitdir, commit), work)
+                if config["ci"]:
+                    passed, output = run_ci(config["launcher"], work, tmp, config["ci"], config.get("targetHost", "auto"))
+                else:
+                    passed = True
+    except ci_queue.Cancelled:
+        output = "The thread stopped while this landing waited for a CI slot; land again."
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         output = str(exc)
     return complete_landing(directory, number, commit, base, passed, output)
