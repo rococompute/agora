@@ -1,10 +1,21 @@
 # Threads: one durable agent, a plan file, no Market
 
 Status: implemented. Create a thread with `agora thread new`, then run
-`agora thread start ID` with the returned ID. Self-merge defaults to on
-and operator plan edits default to on. Use `agora thread attach ID` for the
+`agora thread start ID` with the returned ID. Gremlins require independent landing review. Other agents default to self-merge.
+Operator plan edits default to on. Use `agora thread attach ID` for the
 writable terminal, `agora thread watch ID` for read-only access, and
 `agora thread panel ID` for plan progress and landing review. C12 opens the live PLAN.md file in its native Markdown viewer alongside the writable terminal. Pending landings have a separate review tab. Ctrl-] detaches a terminal.
+
+A **gremlin** is a thread whose agent is `mini-soma-agent`. On the host or in Gizmo, create one with the normal repository and goal options:
+
+```sh
+id=$(agora gremlin new --repo ./project --goal goal.md)
+agora thread start "$id"
+```
+
+This is an alias for `agora thread new --agent mini-soma-agent`. The generated ID starts with `gremlin-`; `--id` supplies your own. The launcher uses the ARM64 image built by `./build image` in the sibling `mini-soma-agent` checkout.
+
+Use `--untrusted-provider` for a gremlin with fixed file tools. Repeat `--disclose PATH` for each tracked UTF-8 file the provider may see. The goal and explicitly disclosed files form the guest workspace. Choose `--gremlin-provider chatgpt|deepseek` at creation. Inspect the final diff with `agora thread pending ID`, then accept it with `agora thread merge ID N` or reject it. Gremlin console logs are limited to 8 MiB each and added Git objects have a 32 MiB reservation budget per thread.
 
 Build Agora and Kykeon's guest image before starting a thread. The host
 requires Python 3.10+, tmux, Git, Go and Zig. As with market CI, the
