@@ -55,6 +55,7 @@ class Inbox(ThreadingHTTPServer):
         return connection.getsockname()[0] in (self.gateway, "127.0.0.1")
 
     def new_session(self):
+        self.restricted_gremlin = bool(json.loads((self.directory / "thread.json").read_text()).get("restrictedGremlin"))
         token = secrets.token_hex(32)
         with self.mail_lock:
             self.mail_busy = False
@@ -96,8 +97,7 @@ class Request(BaseHTTPRequestHandler):
                 ("Bearer " + session[0]).encode(),
             ):
                 return self.reply(403, {"error": "invalid thread token"})
-            restricted = (self.server.directory / "gremlin-grant.json").is_file()
-            if restricted:
+            if self.server.restricted_gremlin:
                 if self.command != "POST" or self.path != "/gremlin-submit":
                     return self.reply(403, {"error": "restricted gremlin inbox"})
                 length = int(self.headers.get("Content-Length", "0"))

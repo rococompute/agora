@@ -52,6 +52,10 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:
                 conn.close()
         try:
+            grant_path = directory / "gremlin-grant.json"
+            grant_path.unlink()
+            assert send("GET", "/checkout")[0] == 403
+            grant_path.write_text(json.dumps(manifest))
             for route in ("/land", "/done", "/agora", "/pi-mail/next", "/checkout", "/gizmo-rpc"):
                 assert send("POST", route)[0] == 403
             payload = {"base": manifest["base"], "files": {"public": "edit"}}
