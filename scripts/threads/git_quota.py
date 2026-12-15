@@ -29,6 +29,8 @@ def reserve(gitdir, base, changes, title, note, remaining):
     needed = allocation(len(title.encode()) + len(note.encode()) + 1024, block)
     trees = {"": set()}
     for name, entry in changes.items():
+        if not isinstance(name, str) or len(name.encode()) > 4096 or name.count("/") > 128:
+            raise ValueError("unsupported gremlin landing path")
         repository.path_ok(name)
         if entry is not None:
             if entry["mode"] not in (0o100644, 0o100755):

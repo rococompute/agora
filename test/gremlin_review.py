@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     saved = json.loads(config.read_text())
     assert saved["self_merge"] is False
     saved["self_merge"] = True
+    saved["state"] = "running"
     config.write_text(json.dumps(saved))
     cli("set", name, "--self-merge", "on", ok=False)
     repo = directory / "repo"
@@ -47,6 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The counter is durable and shared by all submissions to this thread.
     # The next request must stop before it creates even an unreachable blob.
     from unittest.mock import patch
+    assert json.loads(config.read_text())["state"] == "running"
     charged = json.loads(config.read_text())["gitObjectBytesReserved"]
     objects = {p for p in (repo / "objects").rglob("*") if p.is_file()}
     with patch.object(state.git_quota, "LIMIT", charged + 1):
