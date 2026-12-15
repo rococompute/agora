@@ -37,7 +37,7 @@ def broker(tokens, provider):
         (None, "read\nmain.soma"),
         (STARTER, "write\nmain.soma\n" + TODO),
         ("Saved.", "check\nmain.soma"),
-        ("!soma checker not available.", "diff"),
+        ("~Error", "diff"),
         ("main.soma", "submit"),
     ]
 
@@ -53,6 +53,8 @@ def broker(tokens, provider):
             if expected:
                 if expected.startswith("!"):
                     assert history[-1]["content"] != expected[1:], data
+                elif expected.startswith("~"):
+                    assert expected[1:] not in history[-1]["content"], data
                 else:
                     assert history[-1]["content"] == expected, data
             message = {"type": "message", "role": "assistant", "content": [
