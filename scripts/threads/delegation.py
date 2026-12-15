@@ -83,7 +83,7 @@ def request(root, principal, owner, args, mail=None):
                 or capability not in ("research", "coding") or capability not in grant["workers"]):
             raise ValueError("repository or worker capability outside grant")
         agent = grant["workers"][capability]
-        merge = grant["self_merge"] if capability == "coding" else False
+        merge = capability == "coding" and agent != "mini-soma-agent" and grant["self_merge"]
         if (agent not in ("claude", "codex", "grok", "muse", "pi", "mini-soma-agent")
                 or not goal.strip() or len(goal.encode()) > 16384):
             raise ValueError("invalid worker policy or goal")

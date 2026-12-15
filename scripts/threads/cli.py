@@ -55,6 +55,9 @@ def kept_workspace(path):
 
 
 def new(args):
+    gremlin = args.agent == "mini-soma-agent"
+    if gremlin and args.self_merge == "on":
+        raise ValueError("gremlin landings require independent review")
     work = kept_workspace(args.workspace) if args.workspace else None
     if args.goal is None and work is None:
         raise ValueError("--goal FILE is required (or --workspace DIR with a GOAL.md)")
@@ -115,7 +118,7 @@ def new(args):
             "agent": args.agent,
             "browser": args.browser,
             "state": "stopped",
-            "self_merge": args.self_merge == "on",
+            "self_merge": not gremlin and args.self_merge != "off",
             "operator_edits": args.operator_edits == "on",
             "next_item": 1,
             "landings": [],
@@ -207,7 +210,7 @@ def cli():
     p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
-    p.add_argument("--self-merge", choices=["on", "off"], default="on")
+    p.add_argument("--self-merge", choices=["on", "off"])
     p.add_argument("--operator-edits", choices=["on", "off"], default="on")
     for name in (
         "start",
@@ -325,6 +328,8 @@ def operate(args):
         if args.cmd in ("stop", "teardown") and state["state"] != "finished":
             state["state"] = "stopped"
         if args.cmd == "set":
+            if state.get("agent") == "mini-soma-agent" and args.self_merge == "on":
+                raise ValueError("gremlin landings require independent review")
             for k in ("self_merge", "operator_edits"):
                 if getattr(args, k):
                     state[k] = getattr(args, k) == "on"

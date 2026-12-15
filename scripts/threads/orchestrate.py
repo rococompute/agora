@@ -386,7 +386,9 @@ def threads(thread, held, sub, rest, request):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             repo, goal = seeded(found, request, Path(tmp))
             argv = ["thread", "new", "--repo", repo, "--goal", goal,
-                    "--agent", found["--agent"], "--self-merge", found.get("--self-merge", "on")]
+                    "--agent", found["--agent"]]
+            if "--self-merge" in found:
+                argv += ["--self-merge", found["--self-merge"]]
             if "--id" in found:
                 argv += ["--id", ident(found["--id"])]
             if found.get("--ci"):

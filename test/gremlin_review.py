@@ -1,0 +1,46 @@
+"""Exercise creation, legacy state, policy changes and operator review."""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+scripts = Path(__file__).resolve().parents[1] / "scripts/threads"
+sys.path.insert(0, str(scripts))
+import repository
+import state
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    seed = root / "seed"
+    seed.mkdir()
+    subprocess.run(["git", "init", "-q", str(seed)], check=True)
+    subprocess.run(["git", "-C", str(seed), "-c", "user.name=test", "-c", "user.email=test@local",
+                    "commit", "-q", "--allow-empty", "-m", "seed"], check=True)
+    goal = root / "goal"
+    goal.write_text("Edit the greeting")
+    env = dict(os.environ, AGORA_HOME=str(root / "registry"))
+    def cli(*args, ok=True):
+        p = subprocess.run([sys.executable, scripts / "cli.py", *args], env=env,
+                           text=True, capture_output=True)
+        assert (p.returncode == 0) == ok, p.stderr
+        return p.stdout
+    args = ["new", "--agent", "mini-soma-agent", "--repo", seed, "--goal", goal]
+    cli(*args, "--self-merge", "on", ok=False)
+    name = cli(*args).strip()
+    directory = root / "registry/runtime" / name
+    config = directory / "thread.json"
+    saved = json.loads(config.read_text())
+    assert saved["self_merge"] is False
+    saved["self_merge"] = True
+    config.write_text(json.dumps(saved))
+    cli("set", name, "--self-merge", "on", ok=False)
+    repo = directory / "repo"
+    base = repository.head(repo)
+    result = state.submit(directory, {"base": base, "title": "Greeting", "note": "For review",
+                                      "changes": {"hello": {"data": base64.b64encode(b"hi").decode(), "mode": 0o100644}}})
+    assert result["state"] == "pending" and repository.head(repo) == base
+    cli("merge", name, "1")
+    assert repository.head(repo) == result["commit"]
