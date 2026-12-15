@@ -291,7 +291,8 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
         "pipe-pane",
         "-t",
         "agent",
-        "cat >>" + shlex.quote(str(log)),
+        (shlex.join([sys.executable, str(Path(__file__).with_name("console_quota.py")), str(d)])
+         if provider == "mini-soma-agent" else "cat >>" + shlex.quote(str(log))),
         check=True,
     )
 
