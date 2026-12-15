@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GW = os.environ.get("KYKEON_GATEWAY", "192.168.105.1")
 
 
-def broker(tokens):
+def broker(tokens, provider):
     turns = [
         (None, "list"),
         ("greeting.txt", "read\n/etc/mini-soma.cap"),
@@ -25,18 +25,22 @@ def broker(tokens):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            assert self.path == "/chatgpt/codex/responses"
-            assert self.headers["Authorization"].split()[-1] + " chatgpt" in tokens.read_text().splitlines()
+            chatgpt = provider == "chatgpt"
+            assert self.path == ("/chatgpt/codex/responses" if chatgpt else "/deepseek/v1/messages")
+            assert self.headers["Authorization"].split()[-1] + " " + provider in tokens.read_text().splitlines()
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert "private tenant marker" not in json.dumps(data)
-            i = len(data["input"]) // 2
+            history = data["input" if chatgpt else "messages"]
+            i = len(history) // 2
             expected, command = turns[i]
             if expected:
-                assert data["input"][-1]["content"] == expected, data
+                assert history[-1]["content"] == expected, data
             message = {"type": "message", "role": "assistant", "content": [
                 {"type": "output_text", "text": "```tool\n" + command + "\n```"}]}
             event = {"type": "response.completed", "response": {"status": "completed", "output": [message]}}
             body = ("data: " + json.dumps(event) + "\r\n\r\n").encode()
+            if not chatgpt:
+                body = json.dumps({"content": [{"type": "text", "text": message["content"][0]["text"]}]}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -47,7 +51,7 @@ def broker(tokens):
         server.serve_forever()
 
 
-def check():
+def check(provider):
     registry_root = Path(os.environ.get("AGORA_HOME", Path.home() / ".agora"))
     with tempfile.TemporaryDirectory(dir=registry_root) as tmp:
         root = Path(tmp).resolve()
@@ -63,7 +67,7 @@ def check():
         (root / "goal").write_text("Edit the greeting.")
         fixture = root / "auth-broker.py"
         fixture.symlink_to(Path(__file__).resolve())
-        server = subprocess.Popen([sys.executable, fixture, "--tokens", root / "broker.tokens"])
+        server = subprocess.Popen([sys.executable, fixture, "--tokens", root / "broker.tokens", "--provider", provider])
         name = "gremlin-test"
         env = dict(os.environ, AGORA_HOME=str(registry), KYKEON_BROKER_HOME=str(root),
                    AGORA_REQUIRED_HOST="local", KYKEON_DIR=str(ROOT.parent / "kykeon"))
@@ -77,7 +81,7 @@ def check():
                 time.sleep(.05)
             env["BROKER_PORT"] = (root / "port").read_text()
             cli("gremlin", "new", "--id", name, "--repo", seed, "--goal", root / "goal",
-                "--untrusted-provider", "--disclose", "greeting.txt")
+                "--untrusted-provider", "--gremlin-provider", provider, "--disclose", "greeting.txt")
             directory = registry / "runtime" / name
             cli("thread", "start", name)
             deadline = time.monotonic() + 90
@@ -105,5 +109,9 @@ def check():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tokens", type=Path)
+    parser.add_argument("--provider", choices=["chatgpt", "deepseek"], default="chatgpt")
     args = parser.parse_args()
-    broker(args.tokens) if args.tokens else check()
+    if args.tokens:
+        broker(args.tokens, args.provider)
+    else:
+        check(args.provider)

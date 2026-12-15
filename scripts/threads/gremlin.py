@@ -5,7 +5,7 @@ import json
 from pathlib import PurePosixPath
 
 import repository
-from state import atomic, locked, commit_landing
+from state import locked, commit_landing
 
 FILE_BYTES = 32768
 MAX_FILES = 16
@@ -19,7 +19,9 @@ def grant(repo, base, paths, goal):
     for name in paths:
         repository.path_ok(name)
         parts = [part.lower() for part in PurePosixPath(name).parts]
-        if (any(part in (".ssh", ".aws", ".gnupg", ".kube", ".config", ".npmrc", ".netrc")
+        if (any(part in (".ssh", ".aws", ".gnupg", ".kube", ".config", ".npmrc", ".netrc",
+                         ".git-credentials", ".pypirc", "credentials.json", "auth.json",
+                         "id_rsa", "id_ecdsa", "id_ed25519")
                 or part.startswith(".env") for part in parts)
                 or parts[-1].endswith((".key", ".pem", ".p12", ".pfx"))):
             raise ValueError("credential paths cannot be disclosed")
@@ -41,6 +43,8 @@ def finish(directory, payload, token):
     with locked(directory) as state:
         if not state.get("restrictedGremlin") or (directory / "token").read_text().strip() != token:
             raise ValueError("expired restricted gremlin session")
+        if not isinstance(payload, dict) or payload.keys() != {"base", "files"}:
+            raise ValueError("expected base and files")
         manifest = json.loads((directory / "gremlin-grant.json").read_text())
         files = payload["files"]
         expected = {item["name"]: item for item in manifest["files"]}
