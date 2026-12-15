@@ -52,14 +52,12 @@ On each machine that joins:
    refused while members remain, so members are never left pointing at a
    coordinator that stopped being one.
 
-6. **One orchestrator.** A thread made with `--orchestrator` (see
-   [THREADS.md](THREADS.md#kept-workspaces-and-the-orchestrator)) takes
-   this agora's orchestrator lease, `AGORA_HOME/group/orchestrator.json`,
-   under the group lock. A member is refused the lease, and an agora
-   holding it is refused a join (its request also reports it, and the
-   coordinator refuses that too). With one coordinator per group, a group
-   has at most one orchestrator: on its coordinator or on an agora on its
-   own. Tearing the thread down frees the lease; `group status` shows it.
+6. **One orchestrator per compute host in each Agora registry.** A kept
+   thread created with `--orchestrator` reserves its `--host` under the
+   group lock. Omitting the host reserves `local`. A group member may
+   keep its own orchestrators and join or leave with its leases intact.
+   `group status --json` lists the host-to-thread map in `orchestrators`.
+   Stopping a thread retains its reservation. Teardown releases it.
 
 Two agoras that are not in the same group may each coordinate their own
 group. The rules stop two coordinators from ending up in one group, not

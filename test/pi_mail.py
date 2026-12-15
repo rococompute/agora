@@ -40,6 +40,52 @@ Subject: Question
     def submit(self, raw=None, principal="alice", recipient=None):
         return adapter["submit"](self.root, principal, io.BytesIO(raw or self.raw), recipient or self.address)
 
+    def test_notification_preference_and_agent_scope(self):
+        def call(op, **data):
+            return mail.runtime(self.root, self.cfg, op, data)
+
+        self.assertEqual(call("notifications"), {"enabled": True})
+        turn = self.submit()["turn"]
+        self.assertEqual(call("arrival")["turn"], turn)
+        self.submit()
+        call("ack-arrival", turn=turn)
+        self.assertFalse(call("arrival"))
+        self.assertTrue(call("next")["notify"])
+        self.assertEqual(call("notifications", enabled=False), {"enabled": False})
+        self.assertFalse(call("next")["notify"])
+        self.assertEqual(call("next")["turn"], turn)
+        self.assertFalse(call("notifications")["enabled"])
+        with self.assertRaises(ValueError):
+            call("notifications", enabled="false")
+        self.assertTrue(mail.runtime(self.root,dict(self.cfg,createdAt=2),"notifications",{})["enabled"])
+        self.submit(self.raw.replace(b"first@", b"muted@"))
+        call("notifications", enabled=True)
+        self.assertFalse(call("arrival"))
+        newest = self.submit(self.raw.replace(b"first@", b"later@"))["turn"]
+        self.assertEqual(call("arrival")["turn"], newest)
+
+    def test_mini_notifications_and_manual_read(self):
+        cfg = dict(self.cfg, agent="mini-soma-agent", workspace=None, rpc=False)
+        (self.root/"runtime/research/thread.json").write_text(json.dumps(cfg))
+        turn = self.submit()["turn"]
+        def call(op, **data):
+            return mail.runtime(self.root, cfg, op, data)
+        self.assertEqual(call("arrival")["turn"], turn)
+        self.assertEqual(call("arrival")["turn"], turn)
+        mail.runtime(self.root, dict(cfg,createdAt=2), "ack-arrival", {"turn":turn})
+        self.assertEqual(call("arrival")["turn"], turn)
+        call("ack-arrival", turn=turn)
+        self.assertFalse(call("arrival"))
+        call("notifications", enabled=False)
+        silent = self.submit(self.raw.replace(b"first@",b"muted@"))["turn"]
+        self.assertFalse(call("arrival"))
+        self.assertEqual(call("inbox")["messages"][0]["turn"], silent)
+        self.assertIn("/some-command", call("read", turn=silent)["body"])
+        with self.assertRaises(ValueError):
+            mail.runtime(self.root, dict(cfg,createdAt=2), "read", {"turn":turn})
+        with self.assertRaises(ValueError):
+            call("send")
+
     def test_outgoing_policy_retries_and_thread_headers(self):
         recipient = "authorized@example.org"
         config = self.root / "pi-mail.json"
@@ -103,9 +149,9 @@ Subject: Question
         self.assertEqual(next_turn["turn"],turn)
         self.assertTrue(next_turn["body"].startswith("/some-command"))
         self.assertFalse(mail.runtime(self.root,dict(self.cfg,createdAt=2),"next",{}))
-        self.assertFalse(mail.runtime(self.root,dict(self.cfg,id="other"),"next",{}))
         with self.assertRaises(ValueError):
-            mail.runtime(self.root,dict(self.cfg,rpc=False),"next",{})
+            mail.runtime(self.root,dict(self.cfg,id="other"),"next",{})
+        self.assertEqual(mail.runtime(self.root,dict(self.cfg,rpc=False),"next",{})["turn"],turn)
         snapshot = '{"type":"session","id":"test"}\n'
         data = dict(turn=turn, session="test.jsonl", snapshot=snapshot)
         mail.runtime(self.root,self.cfg,"checkpoint",data)

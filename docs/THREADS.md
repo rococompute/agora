@@ -45,6 +45,17 @@ or votes. In place of an agent's built-in TODO tools it keeps a **plan
 file**, and in place of a Market merge it **lands** its work through a host
 command that runs CI and obeys a **self-merge toggle**.
 
+## Thread status and timing
+
+Both the host and Gizmo can run `agora status ID` to inspect a retained thread.
+It returns JSON with the goal, plan, state, completion summary, landings,
+preferred host, observed remote host and browser settings. `elapsedSeconds`
+measures wall time from the latest start request through stop or completion,
+including provisioning. For a running thread it measures through the current
+time. `totalRunSeconds` sums recorded runs and excludes stopped intervals.
+Older retained threads can have estimated or missing timings. `timingBasis`
+identifies the source. Teardown removes the runtime and its timing records.
+
 ## Why not a monopoly market
 
 A one-participant market is the closest thing today, but it is still a
@@ -257,6 +268,12 @@ agora ls                      # threads listed with markets, marked as threads
   for durable participants. The new session reads `INSTRUCTIONS.md` and
   `PLAN.md` and continues. The dead session's screen is kept in
   `durable-previous.log`.
+- **Delayed browsers.** When a browser request returns pending and Chromium
+  becomes ready later, Agora can send the same interactive Codex session a
+  follow-up after its terminal reports the turn is done. The guest input
+  poller acknowledges the allocation ID. A guest that already retrieved
+  the endpoint can continue directly. This requires the updated guest poller
+  and thread supervisor.
 - **Finishing.** When the agent believes the goal is met, it runs
   `thread done "summary"`. Codex, Claude Code, Grok and Muse thread sessions
   get one reminder when they try to end a turn: read the saved plan, check off
@@ -270,6 +287,16 @@ agora ls                      # threads listed with markets, marked as threads
   session with the same plan, for follow-up work.
 - **No turn budget.** As with standing markets, a thread runs until it says
   it is done or the operator stops it.
+
+On a Windows/WSL2 runner with a terminal-capable x86_64 Kykeon image,
+Codex, Claude Code, Grok, Muse, Pi, and Prime goal threads show their native
+chat interfaces in the C12 terminal pane. The keyboard and pane size travel
+through the authenticated thread inbox. OpenCode uses a read-only chat view
+that displays the prompt, OpenCode's formatted tool activity, and the reply.
+Prime uses the same read-only view on ARM, backed by its daemonless print
+mode. Both read-only views keep the completed turn on screen until the thread
+stops or is removed. Use `agora thread watch ID` to view a running thread from another terminal.
+Older x86_64 images retain the single-prompt launch modes.
 
 ## Kept workspaces and the orchestrator
 
@@ -296,8 +323,10 @@ DIR's PLAN.md and copied back there, and there is no governed repository, so
 (`KYKEON_PI_HOME`): MEMORY.md, skills/, prompts/ and sessions/.
 
 - DIR's `.git` and `.jj` stay on the host.
-- `rococompute/` in DIR is rebuilt at each boot from the committed Markdown
-  of each checkout beside Agora, and never written back.
+- Each boot refreshes `rococompute/` in DIR from the sibling projects’ Markdown.
+  Orchestrator workspaces receive current working-tree docs, including the local
+  SQLite service guide. Other kept workspaces receive committed docs. The host
+  owns this copy across guest checkpoints.
 - If the operator changed a file on the host that the guest also changed,
   the operator's copy stays and the guest's goes to `.conflicts/PATH`.
 - One thread per DIR. The guest workspace limits apply (4096 files, 8 MiB
@@ -319,9 +348,20 @@ ID` with its own ID loads an improved home in a fresh session (in RPC mode if
 it ran in RPC mode). The list has no `--workspace`, `--orchestrator` or group
 operations. `agora help` in the guest prints the list. Every command the new runs execute still runs in their own guests.
 
-The thread holds the agora's orchestrator lease from `thread new` until
-teardown, so there is one per agora, and none on a group member
-([GROUPS.md](GROUPS.md)).
+From a guest, `agora thread teardown ID [ID ...]` checks every target before
+deleting any. If the list includes an orchestrator, the command returns its
+thread ID and reserved host, along with a confirmation command. The calling
+agent can decline by stopping there, or rerun the command with the supplied
+`--confirm-orchestrators` token. Confirmation applies to the same caller and
+set of thread instances. A confirmed batch containing the caller runs after
+the reply, with the caller removed last.
+
+An orchestrator reserves one compute host in its registry from `thread new`
+until teardown, including while stopped. Supply `--host asahi` or `--host windows`
+to reserve a registered runner. The default is `local`. Orchestrators wait for
+their reserved host when it lacks capacity. Worker threads retain ordinary
+placement fallback. Every orchestrator can administer the runs in its registry.
+Joining a group preserves these registry-local permissions ([GROUPS.md](GROUPS.md)).
 
 ## C12
 
@@ -371,7 +411,7 @@ agora thread start notes --rpc
 agora thread rpc notes
 ```
 
-The workspace supplies a nonempty `GOAL.md` for the system prompt. The local client reads and writes Pi JSONL. Send `{"type":"get_messages","id":"history"}` on reconnect to read that running session’s history. Each thread has a separate socket in its private runtime directory. Clients attached to the same socket share that thread’s events. A relay grants chat access. The coordinator’s lease still governs ordinary orchestrator commands.
+The workspace supplies a nonempty `GOAL.md` for the system prompt. The local client reads and writes Pi JSONL. Send `{"type":"get_messages","id":"history"}` on reconnect to read that running session’s history. Each thread has a separate socket in its private runtime directory. Clients attached to the same socket share that thread’s events. A relay grants chat access. The calling thread’s host lease governs ordinary orchestrator commands.
 
 ## Delegated work
 
@@ -476,3 +516,111 @@ In the requesting registry, grant the sending mailbox the orchestrator address i
 The bridge derives the submission principal from the host queue being drained. Both registries independently enforce their grants. Private messages are acknowledged after the destination commits them. The next drain retries deferred handoffs using the original Message-ID. Other destinations remain available to their configured mail transport. Protect the endpoint file and registry directories as host configuration.
 
 For worker creation, the orchestrator can use a stable thread ID derived from the incoming Message-ID, check for an existing thread before creating it, and include that ID in its reply. An incomplete request can receive a clarification through the same conversation. Mail access does not change the orchestration lease or delegation grants.
+
+### SQLite databases
+
+Inside the orchestrator thread, use `agora db create NAME` and grant access with
+`agora db grant NAME --thread ID --access read-write` or
+`agora db grant NAME --market ID --access read-only`. Either scope accepts either
+access mode. An authorized thread or market participant runs
+`agora db query NAME 'SELECT ...'`. Use `agora db grants NAME` to inspect access
+and `agora db revoke NAME --thread ID` or `--market ID` to remove a grant.
+Build the sibling soma-sqlite project on the coordinator before provisioning a database.
+
+
+### Incoming mail notifications
+
+A thread explicitly bound to a mailbox in `pi-mail.json` starts with notifications
+enabled. The preference belongs to that thread incarnation and survives guest
+and host restarts. It applies to new arrivals. Muting also clears pending alerts.
+Stored messages remain available, and Pi continues to answer ordinary incoming
+requests.
+
+In a named Pi workspace, use the `mail_notifications` tool with `{}` to read the
+setting, `{"enabled":false}` to mute, or `{"enabled":true}` to enable it. The
+tool is available to receive-only mailboxes too. Pi checks for arrivals on its
+three-second mailbox poll, including while another turn is running. An enabled
+arrival emits `agora.mail.received` on the Pi extension event bus and calls
+`ctx.ui.notify`. Event data contains `turn`, `messageId`, `sender`, and
+`subject`. Consumers can deduplicate by `turn` after a disconnect.
+A correlated reply is journaled in its originating conversation and wakes Pi
+when idle if notifications are enabled. Continuing the email exchange requires
+an explicit send.
+
+For a mini-soma-agent thread, bind its thread ID to an address and authorized
+senders in the same file. Its active task checks for mail before each model
+turn. A notice includes the sender, subject, and stable turn ID. The guest
+acknowledges the notice after a successful model call. Mail that arrives while
+the guest is offline remains available the next time the thread runs.
+
+```sh
+agora mail notifications       # show the current setting
+agora mail notifications off
+agora mail notifications on
+agora mail inbox               # mini agent: latest 50 messages
+agora mail read TURN           # mini agent: read a retained message
+```
+
+## Sonic Pi decks
+
+Sonic Pi is off by default, including for orchestrators. An explicit host grant
+adds the tool to one Pi thread and gives it two decks on the local Sonic Pi instance.
+A Pi guest on a remote compute host uses the same authenticated thread inbox.
+The coordinator needs Sonic Pi, and `ffmpeg` on its PATH for MP3 imports.
+Only direct WAV and MP3 files in the selected host directory are listed. Keep
+this music directory under the operator's control. MP3s are decoded once per
+source revision into that thread's runtime cache, which teardown removes.
+
+1. On the coordinator, enable incoming OSC in Sonic Pi's preferences, keep
+   remote OSC input disabled, load `scripts/threads/sonic-pi-receiver.rb` in a
+   buffer and press Run. One receiver serves multiple threads.
+2. Configure a stopped Pi thread with the host CLI, then start it as usual.
+
+   ```sh
+   agora thread sonic-pi dj --library "$HOME/Music/DJ"
+   agora thread start dj --rpc
+   ```
+
+   The default OSC port is 4560. Add `--port NUMBER` if Sonic Pi displays a
+   different incoming port. Interactive Pi sessions can start without `--rpc`.
+
+3. Ask Pi to list its tracks, play one on deck A, preload the next, start it
+   muted on B, then crossfade toward B over eight beats at the chosen BPM.
+   The `sonic_pi` tool accepts `list`, `preload`, `play`, `gain`, `crossfade`
+   and `stop`. Cue offsets are fractions of track length. Playback rate is
+   independent of the BPM used for fades. Each thread controls its own two
+   decks. Only the operator chooses the library and runs Ruby on the host.
+   A successful playback command means the receiver acknowledged it. If the
+   receiver times out, check playback before repeating the command.
+
+Stopping the thread asks the receiver to release its decks. To revoke access
+before the next start, run `agora thread sonic-pi dj --off` while stopped.
+
+### Listen over HTTP
+
+On the audio host, route Sonic Pi's stereo output to an audio loopback device.
+On macOS, for example, select a BlackHole device as the output and run
+`scripts/sonic-pi-stream --device "BlackHole 2ch"`. On Linux, pass the
+PulseAudio monitor source name. Choose a device carrying only the intended mix.
+Alternatively, serve an existing mix with
+`scripts/sonic-pi-stream --recording "/path/to/mix.wav"`.
+Open `http://127.0.0.1:8788/mix.mp3` in a player. This optional FFmpeg process
+serves one listener and exits on disconnect or Ctrl-C. For private remote
+listening, forward that loopback port over SSH. Audio capture is started by
+the operator independently of thread configuration.
+
+## Desktop registry discovery
+
+Starting an orchestrator publishes a user-owned JSON record in
+`~/.local/share/agora/registries/`. Each registry has one record, keyed by the
+SHA-256 of its canonical root path. The record contains the root, a display
+name and the absolute Agora executable path used for local snapshot commands.
+Set `AGORA_REGISTRY_NAME` when starting the orchestrator to choose the group
+name. For isolated desktops or tests, give Agora and C12 the same
+`AGORA_DISCOVERY_DIR`. Ordinary worker threads do not publish registries.
+
+C12 reads these records alongside its default registry. Snapshot polling is
+read-only. Stopping a service leaves the record and its group available for
+reconnection. A thread's orchestrator reservation and live placement are
+separate snapshot fields; placement is reported only while the tender holds
+its lease.

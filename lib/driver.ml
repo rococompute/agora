@@ -35,11 +35,14 @@ let perform args =
   | "group"::args ->
     (* agoras joined around one coordinator: scripts/group/cli.py *)
     Unix.execvp "python3" (Array.of_list ("python3"::(source()/"scripts/group/cli.py")::args))
+  | ["run-kind";name] ->
+    Lwt.return [if Sys.file_exists (Resources.runtime root name/"thread.json") then "thread" else "market"]
   | "thread"::args ->
     Store.get root ["config"] >>= fun config ->
     (match Sys.getenv_opt "KYKEON_DIR", Option.map Wire.decode config with
      | None, Some [_;kykeon] -> Unix.putenv "KYKEON_DIR" kykeon | _ -> ());
     Unix.execvp "python3" (Array.of_list ("python3"::(source()/"scripts/threads/cli.py")::args))
+  | ["compute-hosts"] -> Process.checked ~cwd:root (source()/"scripts/compute-hvt") ["--hosts"] >|= fun s->[String.trim s]
   | ["catalog-list"] -> Catalog.snapshot root "list" >|= fun snapshot ->
     List.map (fun run ->
       let kind = if Yojson.Safe.Util.member "kind" run = str "thread" then "thread" else "market" in
@@ -58,7 +61,7 @@ let perform args =
   | ["maintenance-status"] -> Lwt.return(Maintenance.status root)
   | ["maintenance-heartbeat"] ->
     Maintenance.heartbeat root;
-    if List.exists (fun run -> field "state" run = `List [str "running"]) (Catalog.threads root)
+    if Sys.file_exists (root/"delegation.sqlite") || List.exists (fun run -> field "state" run = `List [str "running"]) (Catalog.threads root)
     then Process.checked ~cwd:root "python3" [source()/"scripts/threads/cli.py";"_maintain"] >|= fun _ -> []
     else Lwt.return []
   | ["maintenance-roles";m] -> Lwt.return(Maintenance.roles root m)
@@ -83,8 +86,8 @@ let perform args =
     let p=canonical p and k=canonical k in
     Store.set root ["config"] (Wire.encode[p;k]) >|= fun ()->[]
   | ["markets"] -> Store.list root ["markets"]
-  | "prepare"::market::p::k::repo::goal::ci::finish::mode::members ->
-    lock root (fun ()->Market.prepare root market p k repo goal ci finish mode members)
+  | "prepare"::market::p::k::repo::goal::ci::finish::mode::target::members ->
+    lock root (fun ()->Market.prepare root market p k repo goal ci finish mode target members)
   | ["finishes";m] -> Lwt.return[Market.finishes root m]
   | ["nodes-start";m] -> Market.start root m >|= fun s->[s]
   | ["nodes-stop";m] ->

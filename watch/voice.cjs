@@ -171,9 +171,9 @@ function run(file, args, timeout) {
   });
 }
 
-function gizmoState(cfg) {
+function threadState(cfg, thread = THREAD) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(cfg.home, "runtime", THREAD, "thread.json"), "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(cfg.home, "runtime", thread, "thread.json"), "utf8"));
   } catch {
     return null;
   }
@@ -181,25 +181,25 @@ function gizmoState(cfg) {
 
 // One Pi prompt through Gizmo's RPC relay. Resolves with the text of the last
 // assistant message once Pi settles, so tool calls in between are not spoken.
-function ask(cfg, message) {
-  const state = gizmoState(cfg);
+function ask(cfg, message, thread = THREAD) {
+  const state = threadState(cfg, thread);
   if (!state || state.state !== "running" || !state.rpc) {
-    throw new Refusal(503, "Gizmo isn't running in RPC mode; start it with gizmo/scripts/start --rpc");
+    throw new Refusal(503, `${thread} isn't running in RPC mode; start it with ${thread === THREAD ? "gizmo/scripts/start --rpc" : "agora thread start " + thread + " --rpc"}`);
   }
   const id = "voice-" + crypto.randomBytes(6).toString("hex");
   return new Promise((resolve, reject) => {
-    const sock = net.connect(path.join(cfg.home, "runtime", THREAD, "gizmo-rpc.sock"));
-    let buffer = Buffer.alloc(0), accepted = false, settled = false, answer = "";
+    const sock = net.connect(path.join(cfg.home, "runtime", thread, "gizmo-rpc.sock"));
+    let buffer = Buffer.alloc(0), accepted = false, settled = false, ownTurn = false, answer = "";
     const finish = (error, value) => {
       clearTimeout(timer);
       sock.destroy();
       if (error) reject(error); else resolve(value);
     };
     const timer = setTimeout(() => finish(new Refusal(504,
-      "Gizmo is still working; the answer will be in its chat")), cfg.timeout);
+      `${thread} is still working; the answer will be in its chat`)), cfg.timeout);
     sock.on("connect", () => sock.write(JSON.stringify({ type: "prompt", id, message }) + "\n"));
-    sock.on("error", e => finish(new Refusal(503, `Gizmo's chat relay is unavailable (${e.code || e.message})`)));
-    sock.on("close", () => finish(new Refusal(503, "Gizmo's chat relay closed before it answered")));
+    sock.on("error", e => finish(new Refusal(503, `${thread}'s chat relay is unavailable (${e.code || e.message})`)));
+    sock.on("close", () => finish(new Refusal(503, `${thread}'s chat relay closed before it answered`)));
     sock.on("data", chunk => {
       buffer = Buffer.concat([buffer, chunk]);
       // Split on LF only: JSON strings may hold U+2028/U+2029.
@@ -209,15 +209,21 @@ function ask(cfg, message) {
         buffer = buffer.subarray(nl + 1);
         let event;
         try { event = JSON.parse(line); } catch { continue; }
-        if (event.type === "relay_error") return finish(new Refusal(503, `Gizmo's chat relay refused: ${event.message}`));
+        if (event.type === "relay_error") return finish(new Refusal(503, `${thread}'s chat relay refused: ${event.message}`));
         if (event.type === "response" && event.id === id) {
-          if (!event.success) return finish(new Refusal(409, `Gizmo didn't take the message: ${event.error}`));
+          if (!event.success) return finish(new Refusal(409, `${thread} didn't take the message: ${event.error}`));
           if (event.data && event.data.disposition === "handled") return finish(null, "");
           accepted = true;
-        } else if (event.type === "message_end" && event.message && event.message.role === "assistant") {
+        } else if (event.type === "message_end" && event.message?.role === "user") {
+          if (ownTurn && textOf(event.message.content) !== message) settled = true;
+          ownTurn = textOf(event.message.content) === message;
+        } else if (ownTurn && event.type === "message_end" && event.message?.role === "assistant") {
+          if (event.message.stopReason === "error" || event.message.stopReason === "aborted") {
+            return finish(new Refusal(502, event.message.errorMessage || `${thread} could not finish the turn`));
+          }
           const text = textOf(event.message.content);
           if (text) answer = text;
-        } else if (event.type === "agent_settled") {
+        } else if (ownTurn && event.type === "agent_settled") {
           settled = true;
         }
         if (accepted && settled) return finish(null, answer);
@@ -280,7 +286,26 @@ function equalKey(given, key) {
 }
 
 function serve(cfg, { key, tls, bin, log = console.error, owner = cfg.tailnet ? tailnetOwner(cfg) : null }) {
-  let busy = false;
+  const busy = new Set();
+  const clients = [];
+  const clientsFile = path.join(cfg.dir, "clients.json");
+  if (fs.existsSync(clientsFile)) {
+    for (const client of JSON.parse(fs.readFileSync(clientsFile, "utf8"))) {
+      if (client?.id === "default" && client.key === undefined) client.key = key;
+      if (!client || typeof client.id !== "string" || typeof client.thread !== "string" ||
+          (client.id === "default" ? client.key !== key : client.key === key) ||
+          !/^[a-z][a-z0-9-]{0,63}$/.test(client.id || "") ||
+          !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(client.thread || "") ||
+          !/^[0-9a-f]{64}$/.test(client.key || "") ||
+          clients.some(c => c.id === client.id || c.key === client.key)) {
+        throw new Error("invalid or duplicate voice client");
+      }
+      clients.push(client);
+    }
+  }
+  if (!clients.some(c => c.id === "default")) clients.push({id:"default", key, thread:THREAD});
+  const turns = path.join(cfg.dir, "turns");
+  fs.mkdirSync(turns, {recursive:true, mode:0o700});
   const reply = (res, status, value) => {
     const body = JSON.stringify(value);
     res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
@@ -298,33 +323,66 @@ function serve(cfg, { key, tls, bin, log = console.error, owner = cfg.tailnet ? 
       } else if (!net.isIPv4(remote) || !sameSubnet(remote, cfg.bind, cfg.netmask)) {
         throw new Refusal(403, "voice is only answered on the home network");
       }
-      if (!equalKey(req.headers.authorization || "", key)) throw new Refusal(401, "missing or wrong voice key");
+      const client = clients.find(c => equalKey(req.headers.authorization || "", c.key));
+      if (!client) throw new Refusal(401, "missing or wrong voice key");
+      const thread = client.thread;
       const url = new URL(req.url, "https://voice.invalid");
       if (req.method === "GET" && url.pathname === "/voice/health") {
-        const state = gizmoState(cfg);
-        return reply(res, 200, { gizmo: state ? state.state : "absent", rpc: Boolean(state && state.rpc) });
+        const state = threadState(cfg, thread);
+        const status = state?.state || "absent";
+        const health = thread === THREAD ? {gizmo: status} : {thread, state: status};
+        return reply(res, 200, {...health, rpc: Boolean(state?.rpc)});
       }
       if (req.method !== "POST" || url.pathname !== "/voice") throw new Refusal(404, "POST /voice or GET /voice/health");
-      if (busy) throw new Refusal(409, "another voice turn is in progress");
-      busy = true;
+      let receipt;
+      let heard;
+      let stage = "transcription";
+      const id = req.headers["idempotency-key"];
+      if (id !== undefined && !/^[a-zA-Z0-9_-]{1,96}$/.test(id)) throw new Refusal(400, "invalid turn ID");
+      const type = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      if (type !== "text/plain" && !AUDIO[type]) {
+        throw new Refusal(415, `send audio (${Object.keys(AUDIO).join(", ")}) or text/plain`);
+      }
+      const body = await readBody(req);
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify([thread, type, url.searchParams.get("speak") !== "0"])).update(body).digest("hex");
+      const record = id && path.join(turns, client.id + "." + id + ".json");
+      if (record && fs.existsSync(record)) {
+        const prior = JSON.parse(fs.readFileSync(record, "utf8"));
+        if (prior.fingerprint !== fingerprint) throw new Refusal(409, "turn ID already used for another request");
+        if (!prior.status) throw new Refusal(409, "turn already submitted; outcome pending");
+        return reply(res, prior.status, prior.result);
+      }
+      if (busy.has(thread)) throw new Refusal(409, "another voice turn is in progress");
+      busy.add(thread);
       try {
-        const type = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
-        if (type !== "text/plain" && !AUDIO[type]) {
-          throw new Refusal(415, `send audio (${Object.keys(AUDIO).join(", ")}) or text/plain`);
+        if (record) {
+          fs.writeFileSync(record, JSON.stringify({fingerprint}), {flag:"wx",mode:0o600});
+          receipt = (status, result) => {
+            fs.writeFileSync(record + ".tmp", JSON.stringify({fingerprint,status,result}), {mode:0o600});
+            fs.renameSync(record + ".tmp", record);
+          };
         }
-        const body = await readBody(req);
-        const started = Date.now();
-        const heard = type === "text/plain" ? body.toString("utf8").trim() : await hear(bin, body, AUDIO[type]);
+        heard = type === "text/plain" ? body.toString("utf8").trim() : await hear(bin, body, AUDIO[type]);
         if (!heard) throw new Refusal(422, "no speech was recognized");
-        const answer = await ask(cfg, VOICE_MARK + heard);
-        const result = { heard, reply: answer };
+        stage = "agent";
+        const answer = await ask(cfg, VOICE_MARK + heard, thread);
+        const result = {heard, reply:answer};
         if (answer && url.searchParams.get("speak") !== "0") {
-          result.audio = { type: "audio/mp4", data: (await speak(cfg, answer)).toString("base64") };
+          try {
+            result.audio = {type:"audio/mp4", data:(await speak(cfg, answer)).toString("base64")};
+          } catch (e) {
+            log("voice: audio synthesis failed: " + e.message);
+            result.audioError = "Speech playback is unavailable";
+          }
         }
-        log(`voice: turn heard ${heard.length} chars, answered ${answer.length} chars in ${((Date.now() - started) / 1000).toFixed(1)}s`);
-        reply(res, 200, result);
+        if (receipt) receipt(200, result);
+        return reply(res, 200, result);
+      } catch (e) {
+        const result = {error:e.message, stage, ...(heard ? {heard} : {})};
+        if (receipt) receipt(e.status || 500, result);
+        return reply(res, e.status || 500, result);
       } finally {
-        busy = false;
+        busy.delete(thread);
       }
     } catch (e) {
       if (!(e instanceof Refusal)) log("voice: " + e.message);

@@ -40,9 +40,10 @@ let () =
       let work=Util.(temp/"work") and run=Util.(temp/"run") in Unix.mkdir work 0o700;Unix.mkdir run 0o700;
       Snapshot.materialize work (Snapshot.read_directory ~exclude:[".git"] checkout);
       let placement=match receipt with Some(path,_)->["AGORA_PLACEMENT_LOG",path]|None->[] in
-      let env=Process.environment(("KYKEON_JJ","0")::placement) in
+      let lease=Util.(run/"placement.json") in
+      let env=Process.environment(("AGORA_PLACEMENT_FILE",lease)::("KYKEON_JJ","0")::placement) in
       let timeout=if Sys.getenv_opt "AGORA_COMPUTE_HVT" <> None then 3500. else 240. in
-      let r=Lwt_main.run(Process.run ~timeout ~env ~cwd:run "sh"
+      let r=Lwt_main.run(Process.run ~placement:lease ~timeout ~env ~cwd:run "sh"
         [Util.(kykeon/"scripts/agent.sh");"sh";"--run-dir";run;"--workspace-dir";work;
          "--console";"raw";"--stdin-null";"--timeout";"180";"--";"-c";command]) in
       (* the console holds boot logs around the command's output: report the

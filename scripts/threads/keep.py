@@ -92,10 +92,11 @@ def digest(entry):
 class Kept:
     """The directory, the last state the guest saw, and the merge rules."""
 
-    def __init__(self, root, plan, sources=None):
+    def __init__(self, root, plan, sources=None, working_docs=False):
         self.root = Path(root)
         self.plan = Path(plan) if plan is not None else None
         self.sources = sources
+        self.working_docs = working_docs
         self.lock = threading.Lock()
         self.base = {}
 
@@ -162,7 +163,7 @@ class Kept:
     def fetch(self):
         with self.lock:
             if self.sources:
-                refresh_sources(self.root / SOURCES, self.sources, self.root)
+                refresh_sources(self.root / SOURCES, self.sources, self.root, self.working_docs)
             files = self.files(everything=True)
             for name in list(files):
                 if name.split("/")[0] in HOST_ONLY:
@@ -193,6 +194,18 @@ class Kept:
                     raise ValueError(f"{name} is over {PER_FILE >> 20} MiB")
                 fields += [name.encode(), str(mode).encode(), b"file", data]
             return encode(fields)
+
+    def stage(self, directory):
+        fields = decode(self.fetch())
+        for i in range(1, len(fields), 4):
+            name, mode, kind, data = fields[i:i + 4]
+            dest = directory / checked(name.decode())
+            if kind == b"directory":
+                dest.mkdir(exist_ok=True)
+            else:
+                with dest.open("xb") as stream:
+                    stream.write(data)
+                dest.chmod(int(mode))
 
     def store(self, guest):
         """Write the guest's whole tree back. Returns the conflicting names."""
@@ -233,17 +246,24 @@ class Kept:
         return self.store(tree)
 
 
-def refresh_sources(dest, sources, workspace):
-    """Each sibling checkout's committed Markdown docs, rebuilt every boot."""
+def refresh_sources(dest, sources, workspace, working_docs=False):
+    """Build the bounded documentation snapshot shipped to a kept workspace."""
+    if working_docs:
+        from orchestrate import read_regular
     sources = Path(sources).resolve()
     tmp = Path(tempfile.mkdtemp(dir=dest.parent, prefix=".rococompute-"))
     index = ["# rococompute\n", "Committed documentation of each checkout, refreshed at boot.\n"]
+    if working_docs:
+        index[1] = "Working-tree documentation; revisions identify each base commit.\n"
     total = 0
     try:
         for repo in sorted(sources.iterdir()):
             if (
                 repo.name.startswith(".")
-                or not (repo / ".git").exists()
+                or (working_docs and repo.is_symlink())
+                or not repo.is_dir()
+                or not ((repo / ".git").exists() or
+                        (working_docs and repo.name == "soma-sqlite" and (repo / "README.md").is_file()))
                 or repo.resolve() == Path(workspace).resolve()
             ):
                 continue
@@ -254,16 +274,28 @@ def refresh_sources(dest, sources, workspace):
                 ).stdout
             try:
                 head = git("log", "-1", "--format=%h %s").decode(errors="replace").strip()
-                names = git("ls-tree", "-r", "-z", "--name-only", "HEAD").split(b"\0")
+                if working_docs:
+                    names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                                "--", "*.md").split(b"\0")
+                else:
+                    names = git("ls-tree", "-r", "-z", "--name-only", "HEAD").split(b"\0")
             except subprocess.CalledProcessError:
-                continue
+                if not (working_docs and repo.name == "soma-sqlite" and not (repo / ".git").exists()):
+                    continue
+                head, names = "local project", [b"README.md"]
             index.append(f"- {repo.name}: {head}\n")
             for raw in names:
                 name = raw.decode(errors="replace")
                 top = "/" not in name
                 if not name.endswith(".md") or not (top or name.startswith("docs/")):
                     continue
-                data = git("show", "HEAD:" + name)
+                if working_docs:
+                    try:
+                        data = read_regular(repo, name, limit=512 * 1024)
+                    except (ValueError, OSError):
+                        continue
+                else:
+                    data = git("show", "HEAD:" + name)
                 if len(data) > 512 * 1024 or total + len(data) > 8 * 1024 * 1024:
                     continue
                 total += len(data)

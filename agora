@@ -1,6 +1,24 @@
 #!/bin/sh
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1:-}" = --project ]; then
+  [ "$#" -ge 3 ] || { echo "usage: agora --project DIR COMMAND" >&2; exit 2; }
+  cd -- "$2"
+  shift 2
+  AGORA_HOME=$(pwd -P)/.agora
+elif [ -z "${AGORA_HOME:-}" ]; then
+  project=${AGORA_PROJECT:-$HOME}
+  if [ -z "${AGORA_PROJECT:-}" ]; then
+    parent=$(pwd -P)
+    while [ "$parent" != / ]; do
+      if [ -d "$parent/.agora/irmin" ]; then project=$parent; break; fi
+      parent=$(dirname -- "$parent")
+    done
+  fi
+  AGORA_HOME=$project/.agora
+fi
+case $AGORA_HOME in /*) ;; *) AGORA_HOME=$(pwd -P)/$AGORA_HOME ;; esac
+export AGORA_HOME
 if [ "${1:-}" = storage ]; then
   shift
   exec "$here/scripts/host-volume" "$@"
@@ -8,6 +26,23 @@ fi
 if [ -e "$HOME/.config/agora/host-volume.json" ]; then
   TMPDIR=$("$here/scripts/host-volume" registry-temp "${AGORA_HOME:-$PWD/.agora}")
   export TMPDIR
+fi
+if [ -d "$here/../bin" ] && [ -f "$here/../portable-runtime" ]; then
+  export KYKEON_BROKER_HOME=${KYKEON_BROKER_HOME:-$HOME/.local/share/agora/broker}
+  export KYKEON_RUNTIME_BIN="$here/../bin"
+  export PATH="$KYKEON_RUNTIME_BIN:$PATH"
+fi
+if [ "${1:-}" = guest ] && [ "${2:-}" = run ]; then
+  shift 2
+  profile=${1:?usage: agora guest run PROFILE [options] [-- arguments]}
+  shift
+  umask 077
+  mkdir -p "$AGORA_HOME/guests"
+  run=$(mktemp -d "$AGORA_HOME/guests/run.XXXXXX")
+  trap 'rm -rf "$run"' EXIT
+  if [ -f "$AGORA_HOME/compute.json" ]; then export AGORA_COMPUTE_HVT="$here/scripts/compute-hvt"; fi
+  "${KYKEON_DIR:-$here/../kykeon}/scripts/agent.sh" "$profile" --run-dir "$run" "$@"
+  exit $?
 fi
 export AGORA_SOURCE="$here"
 export AGORA_HOST="$here/_build/default/bin/host.exe"

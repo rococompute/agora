@@ -1,7 +1,4 @@
 Require Import Mobile.
 
-graph := GraphApp "Agora" "runningAgents" "Running agents" false (fun visible => visible).
-count := MetricFormat "" "".
-main := FamilyGraphVoice (FamilyGraphApp graph
-  (FaceLayout (Some (MetricFormat "Agents: " "")) (Some count)
-    (Some ("Running agents", count)))).
+graph := GraphApp "Agora" "runningAgents" "Agora" false (fun visible => visible).
+main := GraphVoice graph.

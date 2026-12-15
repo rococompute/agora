@@ -16,6 +16,7 @@ import gizmo_rpc
 import orchestrate
 import repository
 import gremlin
+import sonic_pi
 from plan import line, parse
 from state import landing, locked, save_plan, submit
 
@@ -31,8 +32,11 @@ class Inbox(ThreadingHTTPServer):
     def __init__(self, directory, gateway="127.0.0.1"):
         self.directory = directory
         self.gateway = gateway
+        self.sonic_lock = threading.Lock()
+        self.sonic_played = False
         self.rpc_lock = threading.Lock()
         self.mail_lock = threading.Lock()
+        self.browser_wake = None
         self.session = None
         self.ci_threads = []
         self.kept = None  # keep.Kept when the thread keeps its workspace
@@ -57,7 +61,8 @@ class Inbox(ThreadingHTTPServer):
     def new_session(self):
         self.restricted_gremlin = bool(json.loads((self.directory / "thread.json").read_text()).get("restrictedGremlin"))
         token = secrets.token_hex(32)
-        with self.mail_lock:
+        with self.sonic_lock, self.mail_lock:
+            self.browser_wake = None
             self.mail_busy = False
             self.session = (token, queue.Queue(maxsize=128))
         return token
@@ -65,6 +70,8 @@ class Inbox(ThreadingHTTPServer):
 
 class Keyboard(socketserver.UnixStreamServer):
     """Writable clients are local users with access to the private thread directory."""
+
+    request_queue_size = 64
 
     def __init__(self, directory, inbox):
         self.inbox = inbox
@@ -107,12 +114,27 @@ class Request(BaseHTTPRequestHandler):
             if self.command == "POST" and self.path == "/gizmo-rpc":
                 return gizmo_rpc.serve(self, session)
             size = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/sonic-pi" and size > 4096:
+                return self.reply(413, {"error": "deck command too large"})
             # A kept workspace's save carries up to 48 MiB of files as base64.
             if not 0 <= size <= 80 * 1024 * 1024:
                 return self.reply(413, {"error": "request exceeds 80 MiB"})
             data = json.loads(self.rfile.read(size)) if size else {}
             d = self.server.directory
             route = (self.command, self.path)
+            if route == ("POST", "/sonic-pi"):
+                if not self.server.sonic_lock.acquire(blocking=False):
+                    return self.reply(409, {"error": "another Sonic Pi command is in progress"})
+                try:
+                    if self.server.session is not session:
+                        return self.reply(403, {"error": "expired thread token"})
+                    cfg = json.loads((d / "thread.json").read_text())
+                    if cfg.get("sonicPi") and isinstance(data, dict) and data.get("action") == "play":
+                        self.server.sonic_played = True
+                    result = sonic_pi.command(d, cfg, data)
+                finally:
+                    self.server.sonic_lock.release()
+                return self.reply(200, result)
             if self.command == "POST" and self.path.startswith("/pi-mail/"):
                 if not pi_mail.enabled(d.parent.parent, d.name):
                     raise ValueError("Pi mail is disabled for this thread")
@@ -131,10 +153,30 @@ class Request(BaseHTTPRequestHandler):
                 return self.reply(200, result)
             if route == ("GET", "/input"):
                 try:
-                    raw = session[1].get(timeout=input_wait)
+                    first = session[1].get(timeout=input_wait)
                 except queue.Empty:
-                    raw = b""
-                return self.reply(200, raw)
+                    # A fresh poll acknowledges the last complete terminal write.
+                    # Older pollers only understand ordinary keyboard input.
+                    wake = self.server.browser_wake
+                    ack = self.headers.get("X-Agora-Browser-Ack")
+                    if wake and ack is not None and self.server.session is session:
+                        delivery = wake.delivery(ack)
+                        if delivery:
+                            allocation, prompt = delivery
+                            return self.reply(200, prompt, allocation)
+                    return self.reply(200, b"")
+                # One terminal color query can enqueue hundreds of short replies.
+                # Drain an ordered, bounded batch before the guest sleeps again.
+                chunks = [first]
+                size = len(first)
+                while size < 8192:
+                    try:
+                        chunk = session[1].get_nowait()
+                    except queue.Empty:
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+                return self.reply(200, b"".join(chunks))
             if route == ("POST", "/merge-file"):
                 # Git reads three ordinary temporary files; guest data is never a path.
                 with tempfile.TemporaryDirectory() as tmp:
@@ -216,6 +258,9 @@ class Request(BaseHTTPRequestHandler):
                         "base": base,
                         "files": repository.snapshot(d / "repo", base),
                     }
+                elif route == ("GET", "/land"):
+                    result = [{key: item[key] for key in ("id", "state", "commit", "title")}
+                              for item in state.get("landings", [])]
                 elif self.command == "GET" and re.fullmatch(
                     r"/land/[1-9][0-9]*", self.path
                 ):
@@ -242,13 +287,22 @@ class Request(BaseHTTPRequestHandler):
         ) as e:
             self.reply(409, {"error": str(e)})
 
-    def reply(self, status, value):
+    def reply(self, status, value, allocation=None):
         raw = isinstance(value, bytes)
         body = value if raw else json.dumps(value).encode()
         self.send_response(status)
         self.send_header(
             "Content-Type", "application/octet-stream" if raw else "application/json"
         )
+        if allocation:
+            self.send_header("X-Agora-Browser-Wake", allocation)
+        if raw and self.path == "/input":
+            try:
+                size = (self.server.directory / "terminal-size").read_text()
+            except FileNotFoundError:
+                size = ""
+            if re.fullmatch(r"[1-9][0-9]{0,3} [1-9][0-9]{0,3}", size):
+                self.send_header("X-Terminal-Size", size)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

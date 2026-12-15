@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import hmac
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import ci_queue
@@ -23,6 +25,7 @@ import plan
 import repository
 import runtime
 from gremlin import grant as workspace_grant
+import sonic_pi
 from state import atomic, decide, landing, locked, save_plan
 
 ROOT = Path(os.environ.get("AGORA_HOME", ".agora")).resolve()
@@ -81,8 +84,11 @@ def new(args):
         raise ValueError(f"empty goal in {goal_file}")
     if args.agent != "pi" and (args.pi_provider or args.pi_model):
         raise ValueError("--pi-provider and --pi-model are for --agent pi")
-    if args.host != "auto":
-        subprocess.run([runtime.SOURCE / "scripts/compute-hvt", "--check-host", args.host], check=True)
+    for host in dict.fromkeys((args.host, args.browser_host)):
+        if host and host != "auto":
+            subprocess.run([runtime.SOURCE / "scripts/compute-hvt", "--check-host", host], check=True)
+    if args.orchestrator and args.host in (None, "auto"):
+        args.host = "local"
     prefix = "gremlin-" if args.agent == "mini-soma-agent" else "thread-"
     name = args.id or prefix + secrets.token_hex(5)
     dest = directory(name, existing=False)
@@ -131,7 +137,8 @@ def new(args):
             "kind": "thread",
             "targetHost": args.host,
             "agent": args.agent,
-            "browser": args.browser,
+            "browser": args.browser or args.browser_host is not None,
+            "browserHost": args.browser_host,
             "state": "stopped",
             "self_merge": not gremlin and args.self_merge != "off",
             "operator_edits": args.operator_edits == "on",
@@ -151,6 +158,8 @@ def new(args):
                 / "scripts/agent.sh"
             ),
         }
+        if args.orchestrator:
+            cfg["orchestratorHost"] = args.host
         if getattr(args, "delegated_worker", None):
             cfg["delegatedWorker"] = args.delegated_worker
             cfg["workerCapability"] = args.worker_capability
@@ -166,7 +175,7 @@ def new(args):
             shutil.rmtree(tmp)
     if args.orchestrator:
         try:
-            orchestrate.claim(name)
+            orchestrate.claim(name, args.host, cfg["createdAt"])
         except ValueError:
             shutil.rmtree(dest)
             raise
@@ -196,6 +205,50 @@ def wait_stopped(d):
     raise ValueError("supervisor still owns the thread; see supervisor.log")
 
 
+def agent_teardown(args):
+    """Called under lifecycle(), including when a deferred self-delete resumes."""
+    lease = orchestrate.lease_for(args.actor)
+    if not lease or str(lease.get("generation")) != args.generation:
+        raise ValueError("calling thread no longer holds its orchestrator lease")
+    targets = sorted(set(args.targets))
+    protected = []
+    instances = []
+    for name in targets:
+        d = directory(name)
+        cfg = json.loads((d / "thread.json").read_text())
+        host = cfg.get("orchestratorHost", "local") if cfg.get("orchestrator") else None
+        instances.append((name, cfg.get("createdAt"), d.stat().st_ino, host))
+        if host is not None:
+            protected.append(f"{name} (host {host})")
+
+    if protected:
+        key = directory(args.actor) / "teardown-confirmation.key"
+        if not key.exists():
+            atomic(key, secrets.token_hex(32))
+        token = hmac.digest(key.read_bytes(), json.dumps(instances).encode(), "sha256").hex()
+        if args.confirm_orchestrators != token:
+            raise ValueError(
+                "Confirm deletion of these orchestrator threads: " + ", ".join(protected)
+                + ". No threads were deleted. To confirm the entire request, run:\n"
+                + "agora thread teardown " + " ".join(targets) + " --confirm-orchestrators " + token)
+    elif args.confirm_orchestrators:
+        raise ValueError("the confirmed orchestrator targets have changed; review the request again")
+
+    if args.actor in targets and not args.after_reply:
+        # The caller needs time to receive the acknowledgement before its own VM stops.
+        with (ROOT / "group" / "orchestrator-self.log").open("a") as log:
+            subprocess.Popen([sys.executable, __file__, "_agent-teardown", args.actor,
+                              args.generation, *targets, "--confirm-orchestrators", token,
+                              "--after-reply"], stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        print("Confirmed. Scheduling teardown of " + ", ".join(targets) + " after this reply.")
+        return
+    for name in sorted(targets, key=lambda name: name == args.actor):
+        operate(argparse.Namespace(cmd="teardown", id=name))
+        orchestrate.forget_created("thread", name)
+        print(f"{name}: torn down")
+
+
 def cli():
     os.umask(0o077)
     os.environ["AGORA_HOME"] = str(ROOT)
@@ -207,11 +260,11 @@ def cli():
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("new")
     p.add_argument("--id")
-    p.add_argument("--host", default="auto", help="compute host ID from agora compute hosts")
+    p.add_argument("--host", default="auto", help="preferred compute host, or the reserved host for --orchestrator (default local)")
     p.add_argument("--repo", type=Path, help="seed of the governed repository")
     p.add_argument("--goal", type=Path, help="default with --workspace: its GOAL.md")
     p.add_argument(
-        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "mini-soma-agent", "sh"]
+        "--agent", required=True, choices=["claude", "codex", "muse", "grok", "pi", "opencode", "prime", "mini-soma-agent", "sh"]
     )
     p.add_argument(
         "--workspace",
@@ -221,11 +274,12 @@ def cli():
     p.add_argument(
         "--orchestrator",
         action="store_true",
-        help="let the guest run agora (one per group; needs --workspace)",
+        help="let the guest run agora (one per compute host; needs --workspace)",
     )
     p.add_argument("--pi-provider", help="Pi's model route (default chatgpt)")
     p.add_argument("--pi-model", help="Pi's model")
     p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
+    p.add_argument("--browser-host", help="enable the browser and prefer this compute host for it")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")
     p.add_argument("--gremlin-provider", choices=["chatgpt", "deepseek"], help="restricted guest broker route")
@@ -242,6 +296,7 @@ def cli():
         "watch",
         "panel",
         "plan",
+        "status",
         "pending",
         "merge",
         "reject",
@@ -263,6 +318,18 @@ def cli():
         if name == "set":
             p.add_argument("--self-merge", choices=["on", "off"])
             p.add_argument("--operator-edits", choices=["on", "off"])
+    p = sub.add_parser("sonic-pi", help="configure this Pi thread's host audio library")
+    p.add_argument("id")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--library", type=Path)
+    mode.add_argument("--off", action="store_true")
+    p.add_argument("--port", type=int, default=4560, help="local Sonic Pi incoming OSC port")
+    p = sub.add_parser("_agent-teardown")
+    p.add_argument("actor")
+    p.add_argument("generation")
+    p.add_argument("targets", nargs="+")
+    p.add_argument("--confirm-orchestrators")
+    p.add_argument("--after-reply", action="store_true")
     sub.add_parser("ci-queue", help="the shared CI slots: slots, running and waiting")
     sub.add_parser("_maintain")
     args = parser.parse_args()
@@ -272,6 +339,11 @@ def cli():
     if args.cmd == "new":
         with lifecycle():
             return new(args)
+    if args.cmd == "_agent-teardown":
+        if args.after_reply:
+            time.sleep(2)
+        with lifecycle():
+            return agent_teardown(args)
     if args.cmd == "_maintain":
         with lifecycle():
             delegation.maintain(sys.modules[__name__])
@@ -279,7 +351,7 @@ def cli():
                 if s["state"] == "running":
                     runtime.launch(d)
         return
-    if args.cmd in ("start", "stop", "teardown"):
+    if args.cmd in ("start", "stop", "teardown", "sonic-pi"):
         with lifecycle():
             operate(args)
         if args.cmd == "start":
@@ -292,6 +364,51 @@ def cli():
     return operate(args)
 
 
+def thread_status(d, state):
+    def timestamp(value):
+        return datetime.fromtimestamp(value, timezone.utc).isoformat() if value is not None else None
+
+    started, ended = state.get("startedAt"), state.get("endedAt")
+    basis = "recorded lifecycle"
+    # Older supervisors wrote a fresh console per VM and rewrote PLAN.md on done.
+    # Those files can estimate the last VM interval, including on a live upgrade.
+    if started is None and (d / "console.log").is_file():
+        started = getattr((d / "console.log").stat(), "st_birthtime", None)
+        basis = "estimated from latest VM console creation"
+    if ended is None and state["state"] == "finished" and (d / "PLAN.md").is_file():
+        ended = (d / "PLAN.md").stat().st_mtime
+        basis = "estimated from " + ("recorded start" if state.get("startedAt") is not None else "latest VM console creation") + " and finished plan modification"
+    until = time.time() if state["state"] == "running" else ended
+    elapsed = round(until - started, 3) if started is not None and until is not None and until >= started else None
+    previous = state.get("previousRuns", [])
+    total = None
+    if state.get("createdAt") is not None and elapsed is not None and basis == "recorded lifecycle":
+        total = round(sum(r["endedAt"] - r["startedAt"] for r in previous) + elapsed, 3)
+    participant = d / "participants" / state["agent"]
+    try:
+        placement = json.loads((participant / "placement.json").read_text())
+    except (FileNotFoundError, ValueError):
+        placement = {}
+    return {
+        "id": state["id"], "agent": state["agent"], "state": state["state"],
+        "createdAt": timestamp(state.get("createdAt")), "startedAt": timestamp(started),
+        "endedAt": timestamp(ended), "elapsedSeconds": elapsed,
+        "totalRunSeconds": total,
+        "previousRuns": [{"startedAt": timestamp(r["startedAt"]), "endedAt": timestamp(r["endedAt"]),
+                          "state": r["state"]} for r in previous],
+        "timingBasis": basis if elapsed is not None else "incomplete timing records",
+        "targetHost": state.get("targetHost"), "remoteHost": placement.get("remoteHost"),
+        "lastPlacementState": placement.get("state"),
+        "sonicPiEnabled": bool(state.get("sonicPi")),
+        "browserEnabled": state.get("browser", False), "browserTargetHost": state.get("browserHost"),
+        "goal": (d / "GOAL.md").read_text().strip(), "summary": state.get("summary"),
+        "plan": (d / "PLAN.md").read_text() if (d / "PLAN.md").is_file() else None,
+        "selfMerge": state.get("self_merge"), "ciCommand": state.get("ci"),
+        "landings": [{k: item[k] for k in ("id", "state", "title", "base", "commit", "reason") if k in item}
+                     for item in state.get("landings", [])],
+    }
+
+
 def operate(args):
     d = directory(args.id)
     if (
@@ -300,6 +417,15 @@ def operate(args):
     ):
         # A done reply can reach the operator before the previous VM has stopped.
         wait_stopped(d)
+    if args.cmd == "sonic-pi":
+        with locked(d) as state:
+            if state["agent"] != "pi" or state["state"] != "stopped" or runtime.running(d):
+                raise ValueError("configure Sonic Pi on a stopped Pi thread")
+            if args.off:
+                state.pop("sonicPi", None)
+            else:
+                state["sonicPi"] = sonic_pi.grant(args.library, args.port)
+        return
     if args.cmd == "_serve":
         return runtime.serve(d)
     if args.cmd == "rpc":
@@ -311,6 +437,10 @@ def operate(args):
             sys.executable,
             [sys.executable, str(runtime.SOURCE / "scripts/thread_panel.py"), str(d)],
         )
+    if args.cmd == "status":
+        with locked(d) as state:
+            print(json.dumps(thread_status(d, state), indent=2, ensure_ascii=False))
+        return
     if args.cmd == "plan":
         with locked(d) as state:
             if (d / "SYSTEM.md").exists():
@@ -386,7 +516,7 @@ def operate(args):
                 )
             )
     if args.cmd == "start":
-        runtime.launch(d)
+        runtime.launch(d, explicit=True)
     if args.cmd in ("stop", "teardown"):
         wait_stopped(d)
         if args.cmd == "teardown":

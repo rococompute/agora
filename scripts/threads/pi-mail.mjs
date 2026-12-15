@@ -16,6 +16,10 @@ export default function mailbox(pi) {
         return response.json();
     }
 
+    registerMailbox(pi, post, existsSync("/etc/agora-mail.send"));
+}
+
+export function registerMailbox(pi, post, canSend) {
     let timer, polling = false, active, lastError, retryAt = 0, delay = 3000;
     function snapshot(ctx) {
         const sm = ctx.sessionManager;
@@ -25,7 +29,17 @@ export default function mailbox(pi) {
         };
     }
 
-    if (existsSync("/etc/agora-mail.send")) {
+    pi.registerTool({
+        name: "mail_notifications", label: "mail.notifications",
+        description: "Check or set incoming mail notifications for this agent. Defaults to enabled. Mail is still delivered when muted.",
+        parameters: {type: "object", additionalProperties: false, properties: {enabled: {type: "boolean"}}},
+        async execute(_id, params) {
+            const result = await post("notifications", params);
+            return {content: [{type: "text", text: JSON.stringify(result)}], details: result};
+        }
+    });
+
+    if (canSend) {
         pi.registerTool({
             name: "mail_send", label: "mail.send",
             description: "Send an email from this conversation. Reuse request_id when retrying. To continue an exchange, supply the received Message-ID as in_reply_to.",
@@ -66,12 +80,30 @@ export default function mailbox(pi) {
         return false;
     }
 
+    let announcedTurn;
+    async function announce(item, ctx) {
+        if (announcedTurn !== item.turn) {
+            announcedTurn = item.turn;
+            const notice = {turn: item.turn, messageId: item.mid, sender: item.address, subject: item.subject};
+            pi.events.emit("agora.mail.received", notice);
+            ctx.ui.notify("Mail from " + item.address + ": " + item.subject, "info");
+        }
+        await post("ack-arrival", {turn: item.turn});
+    }
+
     async function poll(ctx) {
-        if (polling || Date.now() < retryAt || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+        if (polling) return;
         polling = true;
         try {
-            const item = await post("next", {session: basename(ctx.sessionManager.getSessionFile())});
+            const session = basename(ctx.sessionManager.getSessionFile());
+            if (!ctx.isIdle() || ctx.hasPendingMessages() || Date.now() < retryAt) {
+                const arrival = await post("arrival", {session});
+                if (arrival.turn) await announce(arrival, ctx);
+                return;
+            }
+            const item = await post("next", {session});
             if (!item.turn) { active = undefined; return; }
+            if (item.notify && !item.announced) await announce(item, ctx);
             if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
             if (active !== item.turn) delay = 3000;
             active = item.turn;
@@ -87,6 +119,10 @@ export default function mailbox(pi) {
             if (item.original) {
                 await post("received", snapshot(ctx));
                 active = undefined;
+                if (item.notify) {
+                    pi.sendMessage({customType: wake, display: false, content: "", details: {turn: item.turn}},
+                        {triggerTurn: true});
+                }
                 return;
             }
             await post("checkpoint", snapshot(ctx));

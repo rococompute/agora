@@ -73,6 +73,20 @@ class Groups(unittest.TestCase):
             self.assertEqual((status["role"], status["confirmed"]), ("member", True))
             self.assertEqual(status["group"], self.a.status()["group"])
 
+    def test_members_join_with_independent_orchestrators(self):
+        for agora in (self.a, self.b):
+            directory = agora.home / "runtime/gizmo"
+            directory.mkdir(parents=True)
+            (directory / "thread.json").write_text(json.dumps({"orchestrator": True}))
+            group = agora.home / "group"
+            group.mkdir(exist_ok=True)
+            (group / "orchestrator.json").write_text(json.dumps({"thread": "gizmo", "created": []}))
+        self.coordinator(self.a)
+        self.b.run("join", self.a.invite())
+        for agora in (self.a, self.b):
+            self.assertEqual(agora.status()["orchestrators"], {"local": "gizmo"})
+        self.assertEqual(self.b.status()["role"], "member")
+
     def test_a_coordinator_cannot_join_another(self):
         self.coordinator(self.a)
         self.b.run("coordinate")

@@ -7,7 +7,23 @@ let status = function Unix.WEXITED n -> n | Unix.WSIGNALED n | Unix.WSTOPPED n -
   128 + Option.value ~default:0 (List.assoc_opt n
     [Sys.sighup,1;Sys.sigint,2;Sys.sigquit,3;Sys.sigill,4;Sys.sigabrt,6;
      Sys.sigfpe,8;Sys.sigkill,9;Sys.sigsegv,11;Sys.sigpipe,13;Sys.sigalrm,14;Sys.sigterm,15])
-let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(capture_tail=false) ?(capture_limit=2*1024*1024) ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
+(* Waiting for admission consumes no guest execution time. Only a live lease
+   can pause the watchdog. A dead selector leaves an unlocked receipt. *)
+let with_timeout placement seconds work =
+  match placement with
+  | None -> Lwt_unix.with_timeout seconds work
+  | Some path ->
+    let waiting () = lease_held path = Some true &&
+      (try Yojson.Safe.Util.member "state" (json(read path)) = str "waiting"
+       with Sys_error _ | Error _ -> false) in
+    let rec timer remaining =
+      if remaining <= 0. then Lwt.fail Lwt_unix.Timeout else
+      let interval = min 1. remaining in
+      Lwt_unix.sleep interval >>= fun () ->
+      timer (if waiting() then remaining else remaining -. interval) in
+    Lwt.pick [work(); timer seconds]
+
+let run ?placement ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(capture_tail=false) ?(capture_limit=2*1024*1024) ?(on_spawn=(fun _ _->())) ?(on_output=(fun _->())) ~cwd prog args =
   if capture_limit<1 then invalid_arg "capture_limit must be positive";
   let owner=random_token() in
   Option.iter(fun(path,metadata)->Resources.pending path owner prog args metadata) receipt;
@@ -17,7 +33,7 @@ let run ?(timeout=120.) ?(stdin="") ?env ?(group=false) ?receipt ?(capture_tail=
   let command = prog,Array.of_list (prog::args) in
   Lwt_process.with_process_full ?env ~cwd command (fun p ->
     on_spawn p#pid owner;
-    Lwt.finalize(fun ()->Lwt_unix.with_timeout timeout (fun ()->
+    Lwt.finalize(fun ()->with_timeout placement timeout (fun ()->
     let input = Lwt.catch (fun () -> Lwt_io.write p#stdin stdin >>= fun () -> Lwt_io.close p#stdin)
         (fun _ -> Lwt.return_unit) in
     let read channel =

@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import gizmo_rpc
 import keep
+import sonic_pi
 import pi_mail
 import repository
 from inbox import Inbox, Keyboard
@@ -49,8 +51,35 @@ def running(d):
         return False
 
 
-def launch(d):
-    if not running(d):
+def publish_registry(root, refresh=True):
+    """Publish one durable record shared by all orchestrators in this registry."""
+    root = root.resolve()
+    records = Path(os.environ.get("AGORA_DISCOVERY_DIR", Path.home() / ".local/share/agora/registries"))
+    records.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identity = hashlib.sha256(str(root).encode()).hexdigest()
+    path = records / (identity + ".json")
+    if not refresh and path.is_file():
+        return
+    try:
+        old = json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        old = {}
+    name = os.environ.get("AGORA_REGISTRY_NAME") or old.get("name") or (
+        root.parent.name if root.name == ".agora" else root.name)
+    record = {"version": 1, "id": identity, "name": name, "root": str(root),
+              "executable": str((SOURCE / "agora").resolve())}
+    if record != old:
+        atomic(path, json.dumps(record) + "\n")
+
+
+def launch(d, explicit=False):
+    active = running(d)
+    if json.loads((d / "thread.json").read_text()).get("orchestrator"):
+        try:
+            publish_registry(d.parent.parent, refresh=explicit or not active)
+        except OSError as error:
+            print(f"Agora registry discovery: {error}", file=sys.stderr)
+    if not active:
         with (d / "supervisor.log").open("ab") as log:
             subprocess.Popen(
                 [sys.executable, COMMAND, "_serve", d.name],
@@ -79,7 +108,8 @@ def serve(d):
     servers = [inbox, keyboard]
     if cfg.get("workspace"):
         plan = None if (d / "SYSTEM.md").is_file() else d / "PLAN.md"
-        inbox.kept = keep.Kept(cfg["workspace"], plan, sources=SOURCE.parent)
+        inbox.kept = keep.Kept(cfg["workspace"], plan, sources=SOURCE.parent,
+                               working_docs=cfg.get("orchestrator", False))
         inbox.backend = keep.Backend(inbox.kept, gateway)
         servers.append(inbox.backend)
     for server in servers:
@@ -117,6 +147,11 @@ def serve(d):
         for server in reversed(servers):
             server.shutdown()
             server.server_close()
+        if inbox.sonic_played and cfg.get("sonicPi"):
+            try:
+                sonic_pi.send(cfg["sonicPi"], "reset", timeout=2)
+            except (OSError, ValueError) as error:
+                print(f"Sonic Pi deck cleanup: {error}", file=sys.stderr)
         (d / "keyboard.sock").unlink(missing_ok=True)
 
 
@@ -157,6 +192,8 @@ def vm(d, cfg, endpoint, inbox=None):
             "grok": [],
             "muse": ["--yolo"],
             "pi": [],
+            "opencode": ["run"],
+            "prime": [],
             "mini-soma-agent": [],
             "sh": [],
         }[provider]
@@ -183,6 +220,18 @@ def vm(d, cfg, endpoint, inbox=None):
         participant.mkdir(parents=True, exist_ok=True)
         env["AGORA_PLACEMENT_FILE"] = str(participant / "placement.json")
         env["AGORA_TARGET_HOST"] = cfg.get("targetHost", "auto")
+        if cfg.get("orchestrator"):
+            env["AGORA_REQUIRED_HOST"] = cfg.get("orchestratorHost", "local")
+            env["AGORA_TARGET_HOST"] = env["AGORA_REQUIRED_HOST"]
+            if env["AGORA_REQUIRED_HOST"] != "local":
+                env["AGORA_COMPUTE_HVT"] = str(SOURCE / "scripts/compute-hvt")
+                hosts = json.loads(subprocess.check_output([env["AGORA_COMPUTE_HVT"], "--hosts"]))
+                if any(h["id"] == env["AGORA_REQUIRED_HOST"] and h["architecture"] == "x86_64" for h in hosts):
+                    # The x86 guest reads its workspace from the boot disk. Use
+                    # the same fetch baseline and merge/checkpoint rules as ARM.
+                    kept.stage(desk)
+                    workspace = ["--workspace-dir", str(desk)]
+                    env["KYKEON_KEPT_SNAPSHOT"] = "1"
         if kept and provider == "pi":
             # The kept directory is Pi's home: MEMORY.md, skills/, prompts/, sessions/.
             env["KYKEON_PI_HOME"] = "/home/agent/work"
@@ -213,17 +262,86 @@ def stage_repository(d, desk, cache):
     shutil.copy(SOURCE / "prompts/thread.md", desk / "INSTRUCTIONS.md")
 
 
+class CodexBrowserWake:
+    """One outstanding allocation belongs to one VM and its input queue."""
+
+    marker = re.compile(rb"\x1b\]7501;state=(working|done):app=codex(?:\x07|\x1b\\)")
+    prompt = (
+        b"Your requested browser is ready. Run browser to reconnect and continue the open plan. "
+        b"Run plan and land --status to check what was recorded before repeating an update."
+    )
+
+    def __init__(self, stage, viewers, log):
+        self.wait_file = stage / "browser-wait"
+        self.sent_file = stage / "browser-wake-sent"
+        self.viewers = viewers
+        self.log = log
+        self.guard = threading.Lock()
+        self.offset = 0
+        self.tail = b""
+        self.idle = False
+
+    def delivery(self, acknowledged):
+        with self.guard:
+            return self._delivery(acknowledged)
+
+    def _delivery(self, acknowledged):
+        try:
+            allocation = self.wait_file.read_text()
+        except FileNotFoundError:
+            return
+        if not re.fullmatch("[a-f0-9]{32}", allocation):
+            return
+        if not (self.viewers / (allocation + ".access.json")).is_file():
+            return
+        try:
+            if self.sent_file.read_text() == allocation:
+                return
+        except FileNotFoundError:
+            pass
+        if acknowledged == allocation:
+            atomic(self.sent_file, allocation)
+            return
+        try:
+            with self.log.open("rb") as stream:
+                stream.seek(self.offset)
+                while chunk := stream.read(65536):
+                    data = self.tail + chunk
+                    for match in self.marker.finditer(data):
+                        self.idle = match[1] == b"done"
+                    self.tail = data[-48:]
+                self.offset = stream.tell()
+        except FileNotFoundError:
+            return
+        if not self.idle:
+            return
+        try:
+            current = self.wait_file.read_text()
+            state = json.loads((self.log.parent / "thread.json").read_text())
+        except FileNotFoundError:
+            return
+        if current == allocation and state.get("state") == "running":
+            return allocation, b"\x1b[200~" + self.prompt + b"\x1b[201~\r"
+
+
 def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint, inbox):
     # Keep just the one session on a private tmux socket. Operator keys use
     # the inbox, so tmux bindings and the host shell never receive them.
-    browser_args = []
+    guest_options = []
     if cfg.get("rpc"):
         if not gizmo_rpc.active(d):
             raise ValueError("RPC requires a running Pi workspace")
         args = ["--mode", "rpc", *args]
     root = d.parent.parent
-    if provider == "pi" and cfg.get("workspace") and (
-            pi_mail.can_send(root, d.name) or (cfg.get("rpc") and pi_mail.enabled(root, d.name))):
+    if provider == "pi" and cfg.get("sonicPi"):
+        ext = stage / "overlay/etc/agora-sonic.mjs"
+        ext.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__).with_name("pi-sonic.mjs"), ext)
+        args = ["-e", "/etc/agora-sonic.mjs", *args]
+    mail_enabled = pi_mail.enabled(root, d.name)
+    if provider == "mini-soma-agent" and mail_enabled and not cfg.get("restrictedGremlin"):
+        guest_options += ["--env", "AGORA_MAIL=1"]
+    if provider == "pi" and cfg.get("workspace") and mail_enabled:
         ext = stage / "overlay/etc/agora-mail.mjs"
         ext.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(Path(__file__).with_name("pi-mail.mjs"), ext)
@@ -231,8 +349,14 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
             ext.with_suffix(".send").touch()
         args = ["-e", "/etc/agora-mail.mjs", *pi_mail.recover(root, cfg, inbox.kept), *args]
     if cfg.get("browser"):
+        if cfg.get("browserHost"):
+            env["AGORA_BROWSER_HOST"] = cfg["browserHost"]
         viewers = d / "participants" / provider / "browsers"
-        browser_args = ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
+        if provider == "codex" and inbox is not None:
+            wake = CodexBrowserWake(stage, viewers, log)
+            inbox.browser_wake = wake
+            env["AGORA_BROWSER_WAIT_FILE"] = str(wake.wait_file)
+        guest_options += ["--browser-host-access", "viewer", "--browser-log-dir", str(viewers)]
     command = [
         *(["env", *(f"{k}={v}" for k, v in sorted(env.items()))] if env else []),
         cfg["launcher"],
@@ -242,7 +366,7 @@ def launch_vm(d, cfg, stage, tmp, log, provider, args, workspace, env, endpoint,
         *workspace,
         "--rootfs-dir",
         str(stage / "overlay"),
-        *browser_args,
+        *guest_options,
         *(["--gizmo-rpc"] if cfg.get("rpc") else []),
         "--thread-inbox",
         endpoint,
@@ -384,14 +508,29 @@ def terminal(directory, config):
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, end)
     try:
+        previous_size = None
         while proc.poll() is None:
+            size = os.get_terminal_size(0)
+            if size != previous_size:
+                staged = directory / "terminal-size.tmp"
+                staged.write_text(f"{size.lines} {size.columns}")
+                staged.replace(directory / "terminal-size")
+                previous_size = size
             if select.select([0], [], [], 0.2)[0]:
                 data = os.read(0, 8192)
                 if not data:
                     break
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.connect("keyboard.sock")
-                    sock.sendall(data)
+                # A terminal can answer a whole palette query in a burst.
+                # Retry connection admission before sending any of its bytes.
+                while proc.poll() is None:
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        try:
+                            sock.connect("keyboard.sock")
+                        except ConnectionRefusedError:
+                            time.sleep(0.05)
+                            continue
+                        sock.sendall(data)
+                        break
         return proc.poll() or 0
     finally:
         if proc.poll() is None:

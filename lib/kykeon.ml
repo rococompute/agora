@@ -38,6 +38,7 @@ let turn root market participant args =
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ browser_args root market participant @ [
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
+    "--market-database";endpoint;"--market-token-file";dir/"workspace-token";
     "--console";(if provider="sh" then "screen" else "raw") ] @ (if terminal then ["--turn-tui";"--env";"KYKEON_TURN_REPLY=/home/agent/work/.agora-worker/reply.json"] else ["--stdin-null"]) @ ["--timeout";"240";"--"]@args in
   let receipt=Resources.process_path root market ("guest-"^participant) in
   let log=run/"console.log" in
@@ -48,8 +49,8 @@ let turn root market participant args =
       if n=0 then fail "short console log write" else append(offset+n) in append 0 in
   Lwt.finalize(fun ()->
     Lwt.catch (fun ()->
-    let env=Process.environment["AGORA_PLACEMENT_FILE",dir/"placement.json"] in
-    Process.run ~env ~group:true ~capture_tail:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
+    let env=Process.environment(("AGORA_PLACEMENT_FILE",dir/"placement.json")::Resources.placement_env c) in
+    Process.run ~placement:(dir/"placement.json") ~env ~group:true ~capture_tail:true ~receipt:(receipt,["role",str("guest-"^participant);"log",str log])
       ~on_output ~timeout:420. ~cwd:run "sh" argv >|= fun r ->
     let text=r.stdout^"\n"^r.stderr in
     let contains needle=let n=String.length needle in

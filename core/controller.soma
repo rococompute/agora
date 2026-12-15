@@ -80,6 +80,8 @@ Fixpoint participants (args : list string) : list string :=
 create (market : string) (flags : list string) : bool :=
   let repo := option_value "--repo" "" flags in
   let goal := option_value "--goal" "" flags in
+  let target := option_value "--host" "auto" flags in
+  if has "--host" flags && seq (option_value "--host" "" flags) "" then fail "--host requires a compute host ID" else
   let ci := option_value "--ci" "" flags in
   let members := match participants flags with [] => defaults | xs => xs end in
   let disposable := has "--disposable-agents" flags in
@@ -89,7 +91,7 @@ create (market : string) (flags : list string) : bool :=
   | engine :: kykeon :: [] =>
     let finish := if has "--durable" flags || has "--indefinite" flags then "0" else "1" in
     let agents := if disposable then "disposable" else "durable" in
-    ask (["prepare", market, engine, kykeon, repo, goal, ci, finish, agents] ++ members) (fun source =>
+    ask (["prepare", market, engine, kykeon, repo, goal, ci, finish, agents, target] ++ members) (fun source =>
     ask ["members", market] (fun roster =>
     let ending := if seq finish "1" then "completable (no turn budget)" else "indefinite (no turn budget)" in
     ask ["put", market, "prepared"] (fun _ => show ([cat market ": prepared", cat "mode: " (participant_mode roster), cat "agents: " agents, cat "finish: " ending] ++ source))))
@@ -164,7 +166,8 @@ dispatch (args : list string) : bool :=
   | "market" :: "start" :: market :: flags => with_market market (fun _ => start market flags)
   | ["market", "stop", market] => with_market market (fun _ => stop market)
   | ["market", "teardown", market] => with_market market (fun _ => teardown market)
-  | ["status", market] => status market
+  | ["status", market] => ask ["run-kind", market] (fun kind =>
+      if has "thread" kind then ask ["thread", "status", market] show else status market)
   | ["status"] => ask ["markets"] statuses
   | ["watch", market] => watch 100000 market
   | ["workspace", "history", market, participant] => ask ["history", market, participant] show
@@ -179,5 +182,5 @@ dispatch (args : list string) : bool :=
       ask ["guest", market, participant, "-c", script] (fun result => match result with
         "0" :: logs => show logs | _ => report (Stdlib.Strings.String.concat " " result) end))
   | ["worker", market, participant] => worker market participant
-  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--ci COMMAND] [--participant NAME=PROVIDER] [--durable | --indefinite] [--disposable-agents] | market start ID [--no-agents] | market stop ID | market teardown ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
+  | _ => output "Usage: agora init | market create ID --repo PATH --goal FILE [--host ID] [--ci COMMAND] [--participant NAME=PROVIDER] [--durable | --indefinite] [--disposable-agents] | market start ID [--no-agents] | market stop ID | market teardown ID | service start/ensure/status/stop/run/watch | service ensure/snapshot --json | service once [ID] | status [ID] | watch ID | participant watch ID NAME | workspace files/history ID NAME | workspace read ID NAME PATH | participant exec ID NAME SCRIPT"
   end.

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Serve a Sonic Pi output monitor or saved recording as MP3 to one local listener."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+source = parser.add_mutually_exclusive_group(required=True)
+source.add_argument("--device", help="explicit audio loopback device carrying the Sonic Pi mix")
+source.add_argument("--recording", type=Path, help="serve a previously recorded mix at playback speed")
+parser.add_argument("--port", type=int, default=8788)
+args = parser.parse_args()
+if not 1 <= args.port <= 65535:
+    parser.error("port must be between 1 and 65535")
+ffmpeg = shutil.which("ffmpeg")
+if not ffmpeg:
+    parser.error("ffmpeg is required")
+if args.recording:
+    if not args.recording.is_file():
+        parser.error("recording does not exist")
+    inputs = ["-re", "-i", str(args.recording.resolve())]
+elif sys.platform == "darwin":
+    inputs = ["-f", "avfoundation", "-i", ":" + args.device]
+elif sys.platform.startswith("linux"):
+    inputs = ["-f", "pulse", "-i", args.device]
+else:
+    parser.error("use --recording on this platform")
+url = f"http://127.0.0.1:{args.port}/mix.mp3"
+print(f"Listening for one player at {url}", flush=True)
+os.execv(ffmpeg, [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", *inputs,
+                  "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "192k",
+                  "-f", "mp3", "-content_type", "audio/mpeg", "-listen", "1", url])

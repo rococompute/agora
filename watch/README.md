@@ -9,14 +9,14 @@ the 60-second limit and leaving the app). Gizmo's answer plays and stays on scre
 it (see [Talk to Gizmo](#talk-to-gizmo)). VoiceOver can read the graph’s node
 names, and its Talk action starts and sends a recording.
 
-The Running agents complication counts participant workers across this Agora
-registry, including workers placed on remote runners. It uses Agora's process
-liveness rule (running supervisor or still-live orphan child). Browsers and
-builds have their own nodes. The foreground app holds a conditional HTTP request open for graph changes.
+The Agora complication shows the app logo in circular, inline, and rectangular
+watch-face slots. Tinted slots use the transparent Share Network glyph. Inline
+slots pair a small glyph with the name Agora so the face can display its
+supported content. The logo is bundled with the widget and works offline.
+
+The foreground app holds a conditional HTTP request open for graph changes.
 C12 journal updates wake the feed, and a three-second reconciliation covers
-changes without a journal event. Older snapshot feeds refresh every ten seconds. WidgetKit
-schedules its own refreshes while the app is closed. An unavailable count is
-shown as a dash. Zero means that the feed successfully counted no live workers.
+changes without a journal event. Older snapshot feeds refresh every ten seconds.
 
 ## Simulator
 
@@ -42,7 +42,7 @@ xcrun simctl install <watch-simulator-udid> /tmp/Agora.app
 xcrun simctl launch <watch-simulator-udid> org.soma.agora-watch
 ```
 
-To display the count, add **Running agents** in a circular, inline, or rectangular
+To display the logo, add **Agora** in a circular, inline, or rectangular
 slot in the watch face editor. The feed uses Node.js and C12's bundled D3 assets.
 Set `C12_GRAPH_RESOURCES` for a different sidebar-graph directory and
 `AGORA_HOME` for a different registry. The feed listens on loopback by default
@@ -73,8 +73,7 @@ AGORA_VOICE_BIND=192.168.1.20 agora/watch/build.sh "$FEED_URL" --device-project 
 ```
 
 Open the resulting Xcode project, select your signing team for both targets,
-and run on the paired watch. A device project contains the feed endpoint in both
-targets so the complication can fetch even when the watch app is closed. The
+and run on the paired watch. The app target contains the feed endpoint. The
 voice URL, pin and key go only into the app target. The project holds the key,
 so keep it private, and rebuild after the endpoint gets a new address or key.
 
@@ -105,7 +104,7 @@ The feed reads the active window on demand and fits its graph to the watch.
 The desktop's camera and manual node drags are local to that window.
 Current C12 builds supply their sidebar model, including observer pairing,
 theme and focus. Older builds supply the workspace tree with its groups,
-areas, panel titles and focus. The complication still counts Agora workers.
+areas, panel titles and focus.
 
 The mirror uses the C12 sidebar model for both nodes and links, including
 thread plans and landing reviews, magenta builds and remote compute, and
@@ -189,11 +188,11 @@ sending a recording, and keeps using whichever answered.
   itself.
 - `GET /voice/health` returns `{"gizmo": STATE, "rpc": BOOL}`.
 
-Errors are JSON `{"error"}`: 401 wrong key, 403 off the home subnet (or another Tailscale user's device), 409 a
-turn already in progress or Gizmo busy with another run, 415 unknown body
-type, 422 no speech heard, 503 Gizmo not running in RPC mode or its relay
-unavailable (it admits one client, such as C12's chat), and 504 Gizmo still
-working at the timeout. A 504 turn still finishes in Gizmo's chat.
+To route additional clients, put a JSON array in `$AGORA_VOICE_DIR/clients.json` (owner-readable only) and restart the gateway. Each entry has a unique `id`, a unique 64-character lowercase hex `key`, and the destination Pi `thread`. Provision each watch with its own bearer key. The existing key reaches Gizmo by default. Set an entry with `id: "default"` and a `thread` (omit `key`) to change its destination. Clients cannot override their route in a request.
+
+Send `Idempotency-Key: TURN_ID` on POST (1–96 ASCII letters, digits, underscores or hyphens). An identical retry by that client returns its saved response. Reuse with a different payload or an outstanding turn returns HTTP 409. Receipts live in the private `turns/` directory across gateway restarts. If the gateway exits after dispatch and before storing a result, the receipt stays pending to prevent duplicate prompts; the target chat retains the conversation. Keep this directory together with the gateway configuration.
+
+Named-target health includes `thread`, `state`, and `rpc`. Voice errors include an `error` message. Errors while processing a recording include `stage` (`transcription` or `agent`). An agent failure after transcription includes `heard`. If synthesis fails, the gateway returns the text reply with an `audioError`. A stopped target returns HTTP 503 with its name. `?speak=0` returns both text fields and skips synthesis.
 
 `node test/watch-voice.cjs` checks TLS pinning, keys, transcription, speech
 and every error path against a stand-in relay.

@@ -11,7 +11,7 @@ import subprocess
 import time
 
 here = Path(__file__).resolve().parents[1]
-directory = here / ".agora" / f"desktop-{time.time_ns()}"
+directory = (here / ".agora").resolve() / f"desktop-{time.time_ns()}"
 directory.mkdir(parents=True, mode=0o700)
 env = dict(os.environ, AGORA_HOME=str(directory / "state"))
 passed = []
@@ -71,6 +71,21 @@ try:
         check("simultaneous runners keep independent identities",
               placement_hosts() == {"alpha":"runner-one", "beta":"runner-two"})
     check("a finished remote guest clears its placement", placement_hosts() == {"alpha":None, "beta":None})
+    cli("thread", "new", "--id", "remote-thread", "--agent", "sh", "--repo", seed, "--goal", goal)
+    participant = runtime.parent / "remote-thread/participants/sh"
+    participant.mkdir(parents=True)
+    def thread_host():
+        runs = json.loads(cli("service", "snapshot", "--json"))["runs"]
+        return next(run for run in runs if run["id"] == "remote-thread")["participants"][0]["remoteHost"]
+    with (participant / "placement.json").open("w") as placement:
+        fcntl.lockf(placement, fcntl.LOCK_EX)
+        print(json.dumps({"state": "waiting"}), file=placement, flush=True)
+        check("a queued thread has no remote host", thread_host() is None)
+        placement.seek(0)
+        placement.truncate()
+        print(json.dumps({"remoteHost": "windows-runner"}), file=placement, flush=True)
+        check("a live thread exposes its actual runner", thread_host() == "windows-runner")
+    check("a released thread placement clears its remote host", thread_host() is None)
     browser_dir = runtime / "participants/alpha/browsers"
     browser_dir.mkdir(exist_ok=True)
     session = "ab" * 16

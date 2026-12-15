@@ -111,6 +111,8 @@ let run root market participant =
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if monopoly then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
+    "--market-database";string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c));
+    "--market-token-file";Resources.runtime root market/"participants"/participant/"workspace-token";
     "--market-inbox";inbox;"--market-inbox-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
   (* the session gets this worker's environment for what agent.sh reads, from
      a file: tmux keeps the arguments of the client that started its server,
@@ -121,7 +123,8 @@ let run root market participant =
       ["PATH";"HOME";"USER";"LANG";"TMPDIR";"AGORA_HOME";"AGORA_COMPUTE_HVT";"KYKEON_GATEWAY";"KYKEON_BROKER_HOME";"KYKEON_SWITCH";"BROKER_PORT";"KYKEON_CLAUDE_PLAN";
        "KYKEON_HVT";"KYKEON_AGENT_MEMORY_MIB";"KYKEON_BUILD_MEMORY_MIB";"BROWSER_MEMORY_MIB";"BROWSER_PUBLIC_WEB";"BROWSER_HOST_ACCESS";
        "KYKEON_VMNET";"BROWSER_IMAGE";"BROWSER_ROOTFS";"KYKEON_BROWSER_REPO";"KYKEON_BROWSER_SUBNET";"SOLO5_VMNET_POOL_SIZE";"SOLO5_VMNET_POOL_DIR"]));
-  let command="export AGORA_PLACEMENT_FILE="^Filename.quote(dir/"placement.json")^" && . "^Filename.quote env^" && exec sh "^String.concat " " (List.map Filename.quote argv) in
+  let target_env=Resources.placement_env c |> List.map(fun(k,v)->"export "^k^"="^Filename.quote v^" && ") |> String.concat "" in
+  let command="export AGORA_PLACEMENT_FILE="^Filename.quote(dir/"placement.json")^" && . "^Filename.quote env^" && "^target_env^"exec sh "^String.concat " " (List.map Filename.quote argv) in
   kill market participant >>= fun () ->
   tmux (["new-session";"-d";"-s";session market participant;"-x";string_of_int cols;"-y";string_of_int rows;"-c";run]
         @ [command;";";"set-option";"-t";target market participant;"status";"off";

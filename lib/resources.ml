@@ -26,6 +26,9 @@ let config root market =
   | value -> value
 let host () = match Sys.getenv_opt "AGORA_HOST" with Some p->canonical p|None->fail "AGORA_HOST is unset; use ./agora"
 let controller () = match Sys.getenv_opt "AGORA_CONTROLLER" with Some p->canonical p|None->fail "AGORA_CONTROLLER is unset; use ./agora"
+let placement_env config =
+  let target=match Yojson.Safe.Util.member "targetHost" config with `String s->s | _->"auto" in
+  ["AGORA_TARGET_HOST",target]
 let owner_alive j =
   let pid=int(field "pid" j) and owner=string(field "owner" j) in
   try if pid<=1 then raise Exit;Unix.kill pid 0;

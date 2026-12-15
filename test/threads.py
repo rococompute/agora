@@ -100,6 +100,10 @@ def main(tmp):
     )
     goal = tmp / "goal"
     goal.write_text("Implement the sample change.")
+    gremlin = run(AGORA, "gremlin", "new", "--repo", repo, "--goal", goal).strip()
+    assert gremlin.startswith("gremlin-")
+    assert json.loads(cli("status", gremlin))["agent"] == "mini-soma-agent"
+    cli("teardown", gremlin)
     cli(
         "new",
         "--id",

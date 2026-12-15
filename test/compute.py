@@ -66,6 +66,20 @@ exit 1
                     if proc.poll() is None:
                         proc.terminate()
 
+            # The same unavailable runner is a binding reservation for an orchestrator.
+            # Local capacity is now ample, but the guest must stay queued.
+            calls.write_text("")
+            with subprocess.Popen([SELECTOR, '--mem=64', '--', image],
+                                  env=dict(env, AGORA_REQUIRED_HOST='preferred'),
+                                  stderr=subprocess.PIPE, text=True) as proc:
+                try:
+                    self.assertTrue(select.select([proc.stderr], [], [], 5)[0])
+                    self.assertIn('waiting for a compatible host', proc.stderr.readline())
+                    self.assertEqual(calls.read_text().splitlines(), ['user@runner'])
+                    self.assertIsNone(proc.poll())
+                finally:
+                    proc.terminate()
+
     def test_cross_architecture_fallback(self):
         # The Windows receiver declines after it has seen the x86 manifest.
         # The next candidate must receive the original ARM image and disk.
@@ -100,15 +114,47 @@ sys.stdout.buffer.write(b'B'+bytes(4))
                               local=dict(architecture="aarch64"))
             args = ["--mem=64", "--", arm]
             native = (args, 64, [Path(arm)], None, args, "aarch64", 4096)
-            with patch.dict(os.environ, KYKEON_THREAD_VARIANT=str(helper), AGORA_HOME=tmp,
-                            PATH=tmp+":"+os.environ["PATH"]), patch.object(os, "execv", side_effect=SystemExit) as boot:
-                scratch = root / "scratch"
-                scratch.mkdir()
-                with self.assertRaises(SystemExit):
-                    selector["place_images"](list(candidates), candidates, str(local),
-                                             {"aarch64": native}, native, scratch)
-                boot.assert_called_once_with(str(local), [str(local), *args])
-            self.assertEqual((root/"seen").read_text().strip(), "x86_64")
+            (root / "scripts").mkdir()
+            (root / "scripts/x86-cdp").write_bytes(helper.read_bytes())
+            for env in ({"KYKEON_THREAD_VARIANT": str(helper)},
+                        {"AGORA_IMAGE_ID": "unikernel-browser", "KYKEON_BROWSER_REPO": tmp}):
+                with self.subTest(env=env), patch.dict(os.environ, env, AGORA_HOME=tmp,
+                        PATH=tmp+":"+os.environ["PATH"]), patch.object(os, "execv", side_effect=SystemExit) as boot:
+                    scratch = root / "scratch"
+                    scratch.mkdir()
+                    with self.assertRaises(SystemExit):
+                        selector["place_images"](list(candidates), candidates, str(local),
+                                                 {"aarch64": native}, native, scratch)
+                    boot.assert_called_once_with(str(local), [str(local), *args])
+            self.assertEqual((root/"seen").read_text().splitlines(), ["x86_64", "x86_64"])
+
+    def test_browser_variant_preserves_network_and_uses_browser_abi(self):
+        # Exercise the browser's actual image provider independently of the
+        # coordinator OS and the installed guest artifacts.
+        provider = SELECTOR.parents[2] / 'unikernel-browser/scripts/x86-cdp'
+        if not provider.is_file():
+            self.skipTest('requires the sibling browser checkout')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / '_build/x86_64'
+            directory.mkdir(parents=True)
+            (directory / 'rootfs.tar').write_bytes(bytes(2048))
+            (directory / 'browser-net.hvt').touch()
+            variant = runpy.run_path(str(provider))['variant']
+            native = ['--net:service=@7', '--net-mac:service=00:11:22:33:44:55',
+                      '--mem=4096', '--block:rootfs=/arm/disk', '--block-sector-size:rootfs=4096',
+                      '--', '/arm/kernel', '--cmd=arm-only']
+            with patch.dict(variant.__globals__, repo=root), patch.dict(os.environ, {
+                    'KYKEON_CDP_PORT': '9223', 'KYKEON_BROWSER_WEB': '0',
+                    'KYKEON_VMNET_PEER': '192.168.105.2'}, clear=True):
+                self.assertEqual(variant(native), [*native[:2], '--mem=2048',
+                                 '--block:rootfs=' + str(directory / 'rootfs.tar'),
+                                 '--block-sector-size:rootfs=2048', '--', str(directory / 'browser-net.hvt'),
+                                 'lan-cdp', '9223', '192.168.105.2', 'about:blank'])
+                (directory / 'browser-net.hvt').unlink()
+                with self.assertRaises(SystemExit) as unavailable:
+                    variant(native)
+                self.assertEqual(unavailable.exception.code, 3)
 
     def test_cache_reuses_verified_base_and_keeps_workspace_private(self):
         protocol = runpy.run_path(str(SELECTOR))

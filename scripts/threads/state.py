@@ -57,6 +57,18 @@ def locked(directory):
         # Also repair retained plans from older releases or an interrupted transition.
         sync_plan_heading(directory, status)
         yield state
+        if state.get("state") != status:
+            now = time.time()
+            if state["state"] == "running":
+                if state.get("startedAt") is not None and state.get("endedAt") is not None:
+                    state.setdefault("previousRuns", []).append({
+                        "startedAt": state["startedAt"], "endedAt": state["endedAt"], "state": status,
+                    })
+                state["startedAt"] = now
+                state.pop("endedAt", None)
+                state.pop("summary", None)
+            elif status == "running":
+                state["endedAt"] = now
         updated = json.dumps(state, ensure_ascii=False)
         if updated != original:
             atomic(path, updated)
@@ -304,6 +316,8 @@ def commit_landing(directory, state, base, changes, title, note):
 def submit(directory, request, schedule=None):
     gitdir = directory / "repo"
     with locked(directory) as state:
+        if state.get("workerCapability") == "research":
+            raise ValueError("research workers cannot land changes")
         base = request["base"]
         if not pending_base(state, base, repo.head(gitdir)):
             raise ValueError("stale base; run land --refresh")

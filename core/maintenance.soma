@@ -86,6 +86,7 @@ service_dispatch (args : list string) : bool :=
   | "gremlin" :: "new" :: flags => ask ("thread" :: "new" :: List.app flags ["--agent", "mini-soma-agent"]) show
   | "thread" :: flags => ask ("thread" :: flags) show
   | "group" :: flags => ask ("group" :: flags) show
+  | ["compute", "hosts"] => ask ["compute-hosts"] show
   | ["ls"] => ask ["catalog-list"] show
   | ["service", "ensure", "--json"] => ask ["maintenance-ensure"] (fun state =>
       match state with [disposition] => ask ["catalog", disposition] show | _ => fail "invalid service identity" end)

@@ -20,7 +20,7 @@ Kykeon VM with a shared plan and CI-checked landings. Create one with
 `./agora thread start ID`. C12 opens its plan and writable agent terminal.
 
 A thread can also keep a host directory as its workspace, surviving VM
-restarts and teardown, and one per agora group can be the **orchestrator**,
+restarts and teardown, and one per compute host in each registry can be an **orchestrator**,
 whose guest runs Agora operations from a fixed list. The
 [gizmo](../gizmo) folder is a Pi orchestrator built this way; see
 [THREADS.md](docs/THREADS.md#kept-workspaces-and-the-orchestrator).
@@ -238,7 +238,44 @@ Transient failures follow the same per-role retry schedule. Temporary rate limit
 Continuation metadata is retained in
 `runtime/ID/participants/NAME/continuation.json`, with the original turn logs.
 
-`AGORA_HOME` selects another private state directory (default `$PWD/.agora`).
+Agora uses `~/.agora` by default. Running `agora init` from an ordinary directory
+initializes that shared registry. To create a project registry, use
+`agora --project DIR init` in an existing directory. Commands inside that project
+discover the closest ancestor containing an initialized `.agora`. Selection order
+is `--project DIR`, `AGORA_HOME` (an exact state directory), `AGORA_PROJECT`
+(a project directory), nearest initialized project, then the home registry.
+With `--project`, relative command arguments resolve inside the selected directory.
+An existing checkout registry can be selected directly with
+`AGORA_HOME=/absolute/path/to/checkout/.agora`.
+
+### Portable macOS controller
+
+On the build machine, run `scripts/build-portable --profile codex` after building
+Agora, Market, Kykeon and the Solo5 tenders. The packager needs Go, Zig and Python
+3.11+. The resulting `_build/portable/agora` is a single Apple Silicon executable.
+Copy it to a directory on PATH, such as `~/.local/bin`. The first invocation
+extracts its runtime into `~/.local/share/agora/runtimes`. Projects share each
+installed runtime. Keep those directories while projects still reference them.
+`AGORA_RUNTIME_HOME` overrides the runtime installation directory.
+
+The base build includes the model-free shell and its ARM64 and x86_64 guest
+images. Repeat `--profile` to include Codex or Claude payloads for both architectures.
+The host needs macOS 26 or newer, Python 3, Git and tmux. Model-backed runs
+also need a configured Kykeon broker. A new installation stores broker state in
+`~/.local/share/agora/broker`; set `KYKEON_BROKER_HOME` to reuse an existing
+broker on the same port. Remote compute registration is per registry.
+
+```sh
+agora init
+agora guest run sh -- -c 'echo hello'
+mkdir -p ~/Projects/demo
+agora --project ~/Projects/demo init
+agora --project ~/Projects/demo status
+```
+
+For C12, `C12_AGORA_EXECUTABLE` selects the binary. `AGORA_PROJECT` or
+`AGORA_HOME` selects the registry when launching the desktop app.
+
 Different markets have separate chains, coordinator directories, workspace
 branches, capabilities, and logically reserved ports. Port reservations are
 not OS-level leases: an unrelated process can still take a reserved port before
@@ -409,7 +446,7 @@ Upstream dependencies: [Market](https://github.com/rococompute/market),
 ### QA against a running Soma application
 
 A host operator can publish a preview for a prepared market by running
-`../soma-builder/scripts/serve-preview IMAGE --endpoint-file "$AGORA_HOME/runtime/$MARKET/browser-preview"`.
+`../soma/builder/scripts/serve-preview IMAGE --endpoint-file "$AGORA_HOME/runtime/$MARKET/browser-preview"`.
 Use the market's actual state directory for `AGORA_HOME`. Start the preview
 before the QA turn (before participant startup for durable sessions).
 Both worker modes read this host-owned file at guest launch. Its sole line is
@@ -509,12 +546,30 @@ Place `compute.json` in the coordinator's Agora state directory, for example:
 }
 ```
 
+Run `agora compute hosts` for a JSON array of registered host IDs and architectures.
+Use `--host ID` with `agora thread new` or `agora market create` to try that host first for each guest
+launch, including after restarts. Gizmo accepts the same commands. The default is
+`auto`. Use `local` for the coordinator. Each remote runner can set an `id`
+and `architecture` (for example `asahi` and `aarch64`), and defaults to its
+`ssh` destination as its ID. An optional `ssh_port` selects OpenSSH with
+batch authentication and strict host-key checking for a forwarded runner.
+If the preferred host is busy, unreachable or incompatible, placement tries
+the remaining hosts in automatic order. If none can accept the guest,
+the selector waits and retries.
+
 New Agora workers and CI use the pool automatically. For a standalone
 Soma build or preview, export `AGORA_HOME` and point `AGORA_COMPUTE_HVT`
 at the coordinator's `scripts/compute-hvt`. Custom launchers must pass
 these variables through to Kykeon. Hosts are explicitly enrolled because a
 runner receives the guest image, its private root archive, and its scoped
 runtime credentials.
+
+Each upgraded runner keeps verified kernels and immutable boot disk prefixes
+in `image-cache/` beside its tender. It can also import matching bytes from
+preinstalled `images/*.tar` and `images/*.hvt` in that directory. The
+coordinator sends missing content on demand and sends the private workspace,
+configuration and credentials for each launch. A different image digest gets
+a separate cache entry. Older receivers still receive the full image.
 
 The selector tries local capacity first and then the registered runners.
 A guest must fit on one host and match its architecture and ELF page

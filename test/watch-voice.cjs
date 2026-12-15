@@ -62,10 +62,10 @@ function free() {
   });
 }
 
-function request(port, ca, { method = "POST", pathname = "/voice", type = "text/plain", body = "", key }) {
+function request(port, ca, { method = "POST", pathname = "/voice", type = "text/plain", body = "", key, turn }) {
   return new Promise((resolve, reject) => {
-    const req = https.request({ host: "127.0.0.1", port, method, path: pathname, ca, headers: {
-      "Content-Type": type, ...(key ? { Authorization: "Bearer " + key } : {}) } }, res => {
+    const req = https.request({ host: "127.0.0.1", port, method, path: pathname, ca, agent:false, headers: {
+      "Content-Type": type, ...(turn ? {"Idempotency-Key":turn} : {}), ...(key ? { Authorization: "Bearer " + key } : {}) } }, res => {
       const parts = [], spki = res.socket.getPeerX509Certificate().publicKey.export({ type: "spki", format: "der" });
       res.on("data", c => parts.push(c));
       res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(Buffer.concat(parts)),
@@ -131,6 +131,14 @@ async function main() {
   assert.equal(JSON.parse(execFileSync(process.execPath, [VOICE, "--info"], { env, encoding: "utf8" })).pin, info.pin);
 
   await new Promise(resolve => relay.listen(path.join(runtime, "gizmo-rpc.sock"), resolve));
+  const notesKey = crypto.randomBytes(32).toString("hex");
+  fs.writeFileSync(path.join(env.AGORA_VOICE_DIR, "clients.json"),
+    JSON.stringify([{id:"watch-notes",thread:"notes",key:notesKey}]), {mode:0o600});
+  const notes = path.join(home, "runtime", "notes");
+  fs.mkdirSync(notes);
+  fs.writeFileSync(path.join(notes,"thread.json"), JSON.stringify({id:"notes",agent:"pi",state:"running",rpc:true}));
+  const notesRelay = net.createServer(client => relay.emit("connection",client));
+  await new Promise(resolve => notesRelay.listen(path.join(notes,"gizmo-rpc.sock"),resolve));
   const server = spawn(process.execPath, [VOICE], { env, stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   await new Promise((resolve, reject) => {
@@ -160,6 +168,22 @@ async function main() {
     r = await ask({ body: "No audio please", pathname: "/voice?speak=0" });
     assert.equal(r.status, 200);
     assert.equal(r.json.audio, undefined);
+
+    const named = {key:notesKey,turn:"same",body:"Notes question",pathname:"/voice?speak=0"};
+    const legacy = {...named,key,body:"Gizmo question"};
+    const beforeTurns = prompts.length;
+    const [one,two] = await Promise.all([ask(named),ask(legacy)]);
+    assert.equal(one.status,200);
+    assert.equal(two.status,200);
+    assert.deepEqual(await ask(named),one);
+    assert.equal(prompts.length,beforeTurns + 2);
+    assert.equal((await ask({...named,body:"changed"})).status,409);
+    fs.writeFileSync(path.join(notes,"thread.json"),JSON.stringify({state:"stopped"}));
+    const stopped = await ask({...named,turn:"next"});
+    assert.equal(stopped.status,503);
+    assert.equal(stopped.json.stage,"agent");
+    assert.equal(stopped.json.heard,named.body);
+    assert.match(stopped.json.error,/notes/);
 
     const recording = path.join(tmp, "question.m4a");
     execFileSync("say", ["-o", recording, "--data-format=aac", "Gizmo, which threads are running right now?"]);
@@ -194,6 +218,7 @@ async function main() {
     assert.match(r.json.error, /relay is unavailable/);
   } finally {
     server.kill();
+    notesRelay.close();
     relay.close();
   }
   console.log("watch voice: all checks passed");

@@ -473,6 +473,13 @@ def image_architecture(path):
         (segment[-1] for segment in segments if segment[0] == 1), default=0)
 
 
+def exec_local(tender, args):
+    lease = placement_lease({'local': True}) if '--' in args else None
+    if lease:
+        os.set_inheritable(lease.fileno(), True)
+    os.execvp(tender, [tender, *args])
+
+
 def local_disk_available(policy):
     return policy is None or volume_info(policy)[1] > policy['reserve_bytes']
 
@@ -484,6 +491,10 @@ def place(args):
         tempfile.tempdir = str(registry_temp(policy, registry))
         os.environ['TMPDIR'] = tempfile.tempdir
 
+    if direct := os.environ.get('AGORA_DIRECT_TENDER'):
+        while '--' in args and not local_disk_available(policy):
+            time.sleep(3)
+        exec_local(direct, args)
     home = Path(os.environ.get('AGORA_HOME', Path(__file__).resolve().parents[1]/'.agora'))
     path = home/'compute.json'
     config = json.loads(path.read_text()) if path.is_file() else {}
@@ -500,10 +511,17 @@ def place(args):
     if target in hosts:
         order.remove(target)
         order.insert(0, target)
+    required = os.environ.get('AGORA_REQUIRED_HOST')
+    if required:
+        if required not in hosts:
+            raise ValueError(f'orchestrator host {required} is no longer configured')
+        order = [required]
     local = config['local']
     if '--' not in args:
         os.execv(local, [local, *args])
     def run_local_guest():
+        if required and required != "local":
+            raise ValueError(f"guest requires local tender options and cannot run on reserved host {required}")
         options = args[:args.index('--')]
         memory = next((int(opt[6:]) for opt in options if re.fullmatch(r'--mem=\d+', opt)), 512)
         if capacity(local) < memory or not local_disk_available(policy):
@@ -513,7 +531,7 @@ def place(args):
                 time.sleep(3)
             if lease:
                 lease.close()
-        os.execv(local, [local, *args])
+        exec_local(local, args)
 
     try:
         memory, files, net, forwarded = files_and_network(args)
@@ -536,7 +554,12 @@ def place_images(order, hosts, local, variants, native, scratch, policy=None):
             host = hosts[name]
             wanted = host.get('architecture') or native[5]
             if wanted not in variants:
-                helper = os.environ.get('KYKEON_THREAD_VARIANT')
+                if os.environ.get('AGORA_IMAGE_ID') == 'unikernel-browser':
+                    helper = Path(os.environ['KYKEON_BROWSER_REPO']) / 'scripts/x86-cdp'
+                    if not helper.is_file():
+                        continue
+                else:
+                    helper = os.environ.get('KYKEON_THREAD_VARIANT')
                 if not helper or wanted != 'x86_64':
                     continue
                 result = subprocess.run([sys.executable, helper, str(scratch)], input=json.dumps(native[0]),
@@ -548,7 +571,7 @@ def place_images(order, hosts, local, variants, native, scratch, policy=None):
                 memory, files, net, forwarded = files_and_network(launch)
                 machine, alignment = image_architecture(files[0])
                 if machine != wanted or not alignment:
-                    raise ValueError('thread image architecture differs from requested host')
+                    raise ValueError('guest image architecture differs from requested host')
                 variants[wanted] = (launch, memory, files, net, forwarded, machine, alignment)
             args, memory, files, net, forwarded, machine, alignment = variants[wanted]
             sizes = [p.stat().st_size for p in files]

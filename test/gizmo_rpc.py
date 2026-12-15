@@ -23,7 +23,7 @@ def wait(probe):
 
 def main(tmp):
     registry = tmp / "registry"
-    env = dict(os.environ, AGORA_HOME=str(registry), KYKEON_JJ="0", TERM="xterm-256color")
+    env = dict(os.environ, AGORA_DISCOVERY_DIR=str(tmp / "discovery"), AGORA_HOME=str(registry), KYKEON_JJ="0", TERM="xterm-256color")
 
     def cli(*args, check=True):
         return subprocess.run([AGORA, "thread", *args], env=env, capture_output=True,

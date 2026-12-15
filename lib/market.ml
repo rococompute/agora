@@ -26,7 +26,7 @@ let finishes root market =
     (match Yojson.Safe.Util.(genesis |> member "params" |> member "finish") with
      | `String "1" | `Int 1 -> "1" | _ -> "0")
   | [] -> fail "market has no participants"
-let prepare root market engine kykeon repo goal ci finish mode pairs =
+let prepare root market engine kykeon repo goal ci finish mode target pairs =
   id market;
   if not(List.mem finish ["0";"1"]) then fail "finish must be 0 or 1";
   let engine=canonical (Resources.engine_path engine) and kykeon=canonical kykeon and repo=canonical repo and goal=canonical goal in
@@ -40,6 +40,9 @@ let prepare root market engine kykeon repo goal ci finish mode pairs =
   if List.length(List.sort_uniq String.compare names)<>List.length names then fail "duplicate participant name";
   let dir=run root market in
   if Sys.file_exists dir then fail "market runtime already exists; choose a new id";
+  (if target="auto" then Lwt.return "" else
+    Process.checked ~cwd:root (Filename.dirname(Resources.controller())/"scripts/compute-hvt")
+      ["--check-host";target]) >>= fun _ ->
   mkdir dir;
   let node= engine/"main.exe" in
   if not(Sys.file_exists node && Sys.file_exists(kykeon/"unikernel/dist/agent.hvt")) then fail "build Market and Kykeon first";
@@ -68,7 +71,7 @@ let prepare root market engine kykeon repo goal ci finish mode pairs =
   write(dir/"capabilities.json") (json_text(`List caps));
   let helper=Resources.host() in
   write(dir/"ci-runner") ("#!/bin/sh\nset -eu\n[ \"$#\" -eq 3 ] || exit 2\nexec "^Filename.quote helper^" check "^Filename.quote kykeon^" \"$2\" \"$3\" "^Filename.quote(dir/"verification")^"\n");Unix.chmod(dir/"ci-runner") 0o755;
-  let launch=`Assoc["mode",str mode;"engine",str engine;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
+  let launch=`Assoc["targetHost",str target;"mode",str mode;"engine",str engine;"kykeon",str kykeon;"node",str node;"gateway",str gateway;
     "rpc_port",`Int rpc;"inbox_port",`Int inbox;"ci",str ci;"repo",str repo;"goal",str goal;"source_commit",str(String.trim commit);
     "participants",`List(List.map(fun(name,provider)->`Assoc["name",str name;"provider",str provider]) participants)] in
   write(dir/"launch.json") (json_text launch);
@@ -116,7 +119,7 @@ let start root market =
     | `String "durable" -> ["--inbox";"0.0.0.0:"^port;"--url";"http://"^string(field "gateway" c)^":"^port]
     | _ -> ["--inbox";"127.0.0.1:"^port] in
   let args=[engine/"integrations/standalone/market-standalone";"up";net root market]@inbox@["--"] @ node_args root market in
-  Process.checked ~timeout:60. ~env:(Process.environment["MARKET",wrapper]) ~cwd:dir "sh" args >>= fun output ->
+  Process.checked ~timeout:60. ~env:(Process.environment(("MARKET",wrapper)::Resources.placement_env c)) ~cwd:dir "sh" args >>= fun output ->
   let names=Yojson.Safe.Util.to_list(field "participants" c) |> List.map(fun j->string(field "name" j)) in
   (* On a restart standalone's existing logs can satisfy its readiness grep
      before the new wrappers run. Wait for this generation's live receipts. *)

@@ -42,6 +42,11 @@ let browser_fields root run name =
   ["browsers", `List all; "browserAccess", `Assoc (browser_access root run name all stopped);
    "stoppedBrowsers", `List stopped]
 
+let remote_host root run participant =
+  match Resources.placement root run participant with
+  | Some placement -> Yojson.Safe.Util.member "remoteHost" placement
+  | None -> `Null
+
 let threads root =
   let dir = root/"runtime" in
   if not (Sys.file_exists dir) then [] else
@@ -52,8 +57,16 @@ let threads root =
       let agent = field "agent" cfg in
       let pending = List.exists (fun item -> field "state" item = str "pending")
         (Yojson.Safe.Util.to_list (field "landings" cfg)) in
-      Some (`Assoc ["hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
-        "participants",`List [`Assoc (["name",agent;"provider",agent] @ browser_fields root id (string agent))]])
+      let reserved = match Yojson.Safe.Util.member "orchestrator" cfg with
+        | `Bool true -> (match Yojson.Safe.Util.member "orchestratorHost" cfg with
+            | `String _ as host -> host | _ -> str "local")
+        | _ -> `Null in
+      let actual = match Resources.placement root id (string agent) with
+        | Some p when Yojson.Safe.Util.member "local" p = `Bool true -> str "local"
+        | Some p -> Yojson.Safe.Util.member "remoteHost" p
+        | None -> `Null in
+      Some (`Assoc ["orchestratorHost",reserved;"placementHost",actual;"targetHost",Yojson.Safe.Util.member "targetHost" cfg;"hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
+        "participants",`List [`Assoc (["name",agent;"provider",agent;"remoteHost",remote_host root id (string agent)] @ browser_fields root id (string agent))]])
     with Sys_error _ -> None)
 
 let snapshot root disposition =
@@ -68,11 +81,9 @@ let snapshot root disposition =
       let participants=Yojson.Safe.Util.to_list(field "participants" config) |> List.map(fun p->
         let name=string(field "name" p) in
         let receipt=Resources.process_path root market ("worker-"^name) in
-        let remote=match Resources.placement root market name with
-          | Some j -> Yojson.Safe.Util.member "remoteHost" j | None -> `Null in
-        `Assoc (["remoteHost",remote;"name",str name;"provider",field "provider" p;"process",str(Resources.condition receipt)] @ browser_fields root market name)) in
+        `Assoc (["remoteHost",remote_host root market name;"name",str name;"provider",field "provider" p;"process",str(Resources.condition receipt)] @ browser_fields root market name)) in
       let builds=Observation.build_paths (Resources.runtime root market) in
-      `Assoc(base@["participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
+      `Assoc(base@["targetHost",Yojson.Safe.Util.member "targetHost" config;"participants",`List participants;"hasBuilds",`Bool(ci || builds<>[]);
         "building",`Bool(List.exists (fun path -> lease_held path = Some true) builds)])
     with Error why->`Assoc(base@["participants",`List [];"error",str why])) ids >|= fun runs->
   `Assoc["version",`Int 1;"root",str root;"disposition",str disposition;

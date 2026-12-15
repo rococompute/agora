@@ -5,8 +5,7 @@ guest it reads the directory and the rococompute docs, saves changes, meets
 an operator conflict, creates and tears down a thread through `agora`, and
 is refused what it may not do. Stopping it lets the guest checkpoint; a
 restart sees those files; teardown leaves the directory. Lease rules: one
-orchestrator per agora, none on a group member, and no joining while holding
-one. Set KYKEON_DIR to the Kykeon checkout whose agent.sh has save/agora.
+orchestrator per compute host, including on a group member. Set KYKEON_DIR to the Kykeon checkout whose agent.sh has save/agora.
 """
 
 import json
@@ -30,7 +29,7 @@ def until(description, probe, seconds=120):
 
 def main(tmp):
     root = tmp / "registry"
-    env = dict(os.environ, AGORA_HOME=str(root), KYKEON_JJ="0", TERM="xterm-256color")
+    env = dict(os.environ, AGORA_DISCOVERY_DIR=str(tmp / "discovery"), AGORA_HOME=str(root), KYKEON_JJ="0", TERM="xterm-256color")
     socket = "test-gizmo-" + tmp.name
     runs = root / "runtime"
     keep = tmp / "gizmo"
@@ -92,9 +91,9 @@ def main(tmp):
     assert r.returncode and "needs --workspace" in r.stderr, r.stderr
     # An operator's thread, which the orchestrator may read and drive.
     cli("new", "--id", "operator", "--agent", "sh", "--repo", seed, "--goal", keep / "GOAL.md")
-    # A joining agora is refused before it calls anyone while it holds the lease.
+    # Holding a lease permits joining; an unavailable coordinator still refuses.
     r = run(AGORA, "group", "join", "agora-join://127.0.0.1:9/x", check=False)
-    assert r.returncode and "orchestrator" in r.stderr, r.stderr
+    assert r.returncode and "reach the coordinator" in r.stderr, r.stderr
     assert "orchestrator: thread gizmo" in run(AGORA, "group", "status").stdout
 
     try:
@@ -123,6 +122,10 @@ def main(tmp):
         until("child recorded", lambda: "thread:child" in json.loads(
             (root / "group/orchestrator.json").read_text())["created"])
         assert (runs / "child/GOAL.md").read_text() == "build\n"
+        keys("agora workspace read child a.txt", "hi")
+        keys("agora workspace read gizmo notes.txt", "host")
+        keys("agora workspace read gizmo ../token", "invalid workspace path")
+        keys("agora source live-ls agora scripts/threads", "orchestrate.py")
         keys("agora thread plan operator", "Plan")
         # Any run may be driven, not only those the orchestrator created.
         keys("agora thread set operator --self-merge on && echo set-ok", "set-ok")
@@ -131,6 +134,8 @@ def main(tmp):
         keys("agora group join agora-join://h:1/t", "unsupported command")
         keys("agora thread teardown child", "$ ")
         until("child teardown", lambda: not (runs / "child").exists())
+
+        keys("agora workspace files child", "workspace unavailable")
 
         # Stop lets the guest exit, which checkpoints unsaved files.
         keys("echo v4 > last.txt", "$ ")
@@ -161,7 +166,7 @@ def main(tmp):
     assert (keep / "skills/x/SKILL.md").is_file() and (keep / ".git").is_dir()
     assert run(AGORA, "group", "status").stdout.find("orchestrator") == -1
 
-    # A group member can't take the lease.
+    # A member holds its own local lease without becoming coordinator.
     member = tmp / "member"
     (member / "group").mkdir(parents=True)
     (member / "group/state.json").write_text(json.dumps({"role": "member", "member": {
@@ -169,8 +174,8 @@ def main(tmp):
         "key": "k", "joined": 0}}))
     env["AGORA_HOME"] = str(member)
     r = cli("new", "--id", "gizmo", "--agent", "sh", "--workspace", keep, "--orchestrator", check=False)
-    assert r.returncode and "member of group g" in r.stderr, r.stderr
-    assert not (member / "runtime/gizmo").exists()
+    assert r.returncode == 0, r.stderr
+    assert json.loads(run(AGORA, "group", "status", "--json").stdout)["orchestrators"] == {"local": "gizmo"}
     print("gizmo: all checks passed")
 
 
