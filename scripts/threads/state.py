@@ -253,6 +253,24 @@ def queue_note(directory, number, note):
             item["output"] = note
 
 
+@contextlib.contextmanager
+def ci_receipt(directory):
+    """Tells desktops about the thread's CI (lib/catalog.ml) while the body
+    runs: ci.lease says "waiting" (for a slot) or "running", and counts only
+    while this process holds its POSIX record lock, so a supervisor that dies
+    leaves no CI behind. Yields what writes the phase.
+
+    Closing any descriptor of the file drops the lock, so a thread's next
+    landing must not open it before this one is done: leave the body before
+    recording the landing's result."""
+    with open(os.open(directory / "ci.lease", os.O_RDWR | os.O_CREAT, 0o600), "r+b", buffering=0) as lease:
+        # the phases are equally long, so a reader never sees a partial one
+        phase = lambda name: os.pwrite(lease.fileno(), name.encode() + b"\n", 0)
+        phase("waiting")
+        fcntl.lockf(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield phase
+
+
 def waiting_note(ahead):
     if ahead == 0:
         return "Waiting for a shared CI slot: next in line."
@@ -278,7 +296,9 @@ def run_landing_ci(directory, number, commit, base, config):
         # landings with CI take turns for the registry's shared CI slots;
         # the wait doesn't count against the CI guest's time limit
         turn = ci_queue.slot(still_waiting, waiting) if config["ci"] else contextlib.nullcontext()
-        with turn:
+        receipt = ci_receipt(directory) if config["ci"] else contextlib.nullcontext(lambda _: None)
+        with receipt as phase, turn:
+            phase("running")
             if noted:
                 queue_note(directory, number, "")
             with tempfile.TemporaryDirectory(dir=directory) as tmp:

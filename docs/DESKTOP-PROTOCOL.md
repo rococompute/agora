@@ -34,6 +34,12 @@ Builds panel only while the run is building.
 Runners write their host, output and result there on the coordinator so a
 desktop can follow builds after the VM exits or the desktop reconnects.
 
+A thread run's `ci` is `"waiting"` while a landing waits for a shared CI
+slot, `"running"` while its check runs, and `null` otherwise. The thread's
+supervisor writes the phase to `runtime/THREAD/ci.lease` and holds the same
+kind of lock on it, so a supervisor that dies reports no CI. Its output comes
+with the landing, not as a log to follow, so desktops show it without a panel.
+
 A participant’s optional `remoteHost` names its enrolled runner while its coordinator-local placement lease is held. Local, waiting, and ended agents omit a remote host.
 
 Each participant's `browsers` array lists retained browser session IDs.

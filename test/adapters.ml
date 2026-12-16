@@ -159,4 +159,28 @@ let () =
     check "continuation keeps work but requires a fresh reply"
       (List.exists(fun(e:Snapshot.entry)->e.path="progress.txt") entries &&
        not(List.exists(fun(e:Snapshot.entry)->e.path=".agora-worker/reply.json") entries));
+    (* a thread's CI phase counts only while its supervisor holds the lock *)
+    let thread=root/"runtime/lander" in
+    write (thread/"thread.json") "{\"agent\":\"codex\",\"state\":\"running\",\"landings\":[]}";
+    let ci ()=match Catalog.threads root with
+      | [run] -> field "ci" run | _ -> fail "expected one thread" in
+    check "a thread without CI reports none" (ci()=`Null);
+    write (thread/"ci.lease") "running\n";
+    check "a receipt nobody holds is not CI" (ci()=`Null);
+    List.iter(fun phase ->
+      let held_in,held_out=Unix.pipe ~cloexec:true () and go_in,go_out=Unix.pipe ~cloexec:true () in
+      match Unix.fork () with
+      | 0 ->
+        (try
+          let fd=Unix.openfile (thread/"ci.lease") [Unix.O_RDWR] 0 in
+          ignore(Unix.write_substring fd (phase^"\n") 0 8);ignore(Unix.lseek fd 0 Unix.SEEK_SET);
+          Unix.lockf fd Unix.F_TLOCK 0;
+          ignore(Unix.write_substring held_out "x" 0 1);Unix.close go_out;
+          ignore(Unix.read go_in (Bytes.create 1) 0 1)
+        with _ -> ());Unix._exit 0
+      | child ->
+        Unix.close held_out;ignore(Unix.read held_in (Bytes.create 1) 0 1);
+        let seen=ci() in
+        Unix.close go_out;Unix.close go_in;Unix.close held_in;let rec reap()=try ignore(Unix.waitpid [] child) with Unix.Unix_error(Unix.EINTR,_,_)->reap() in reap();
+        check ("a held receipt reports CI "^phase) (seen=str phase)) ["waiting";"running"];
     Printf.printf "PASS %d adapter assertions\n%!" !count;Lwt.return_unit))

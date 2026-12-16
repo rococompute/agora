@@ -47,6 +47,16 @@ let remote_host root run participant =
   | Some placement -> Yojson.Safe.Util.member "remoteHost" placement
   | None -> `Null
 
+(* A thread's CI: "waiting" for a shared slot or "running", while its
+   supervisor holds the lock on ci.lease (scripts/threads/state.py). *)
+let thread_ci dir =
+  let path = dir/"ci.lease" in
+  if lease_held path <> Some true then `Null else
+  match String.trim (read path) with
+  | "waiting" | "running" as phase -> str phase
+  | _ -> `Null
+  | exception Sys_error _ -> `Null
+
 let threads root =
   let dir = root/"runtime" in
   if not (Sys.file_exists dir) then [] else
@@ -65,7 +75,7 @@ let threads root =
         | Some p when Yojson.Safe.Util.member "local" p = `Bool true -> str "local"
         | Some p -> Yojson.Safe.Util.member "remoteHost" p
         | None -> `Null in
-      Some (`Assoc ["orchestratorHost",reserved;"placementHost",actual;"targetHost",Yojson.Safe.Util.member "targetHost" cfg;"hasPendingLandings",`Bool pending;"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
+      Some (`Assoc ["orchestratorHost",reserved;"placementHost",actual;"targetHost",Yojson.Safe.Util.member "targetHost" cfg;"hasPendingLandings",`Bool pending;"ci",thread_ci (dir/id);"id",str id;"kind",str "thread";"state",`List [field "state" cfg];
         "participants",`List [`Assoc (["name",agent;"provider",str(canonical_agent (string agent));"remoteHost",remote_host root id (string agent)] @ browser_fields root id (string agent))]])
     with Sys_error _ -> None)
 

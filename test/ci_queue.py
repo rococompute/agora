@@ -170,8 +170,17 @@ class Landing(unittest.TestCase):
     def landing(self):
         return json.loads((self.directory / "thread.json").read_text())["landings"][0]
 
+    def receipt(self):
+        """What ci.lease tells another process: its phase while it is held
+        (lib/catalog.ml), or None."""
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'r+')\n"
+                 "try: fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "except OSError: print(f.read().strip())")
+        return subprocess.check_output([sys.executable, "-c", probe, self.directory / "ci.lease"], text=True).strip() or None
+
     def test_waits_with_its_place_then_runs(self):
-        result = {}
+        result, phases = {}, []
+        state.run_ci = lambda *_args: (phases.append(self.receipt()) or True, "checked")
         with ci_queue.slot():  # another thread's CI holds the only slot
             worker = threading.Thread(target=lambda: result.update(
                 state.run_landing_ci(self.directory, 1, self.commit, self.commit, json.loads((self.directory / "thread.json").read_text()))))
@@ -181,7 +190,10 @@ class Landing(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual(self.landing()["output"], "Waiting for a shared CI slot: next in line.")
             self.assertEqual(self.landing()["state"], "ci")
+            self.assertEqual(self.receipt(), "waiting")
         worker.join(10)
+        self.assertEqual(phases, ["running"])
+        self.assertIsNone(self.receipt())
         self.assertEqual((result["state"], result["output"]), ("pending", "checked"))
 
     def test_an_operator_stop_ends_the_wait(self):
