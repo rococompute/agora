@@ -117,12 +117,14 @@ let run root market participant =
   List.iter (fun d->if Sys.file_exists d then rm_tree d;mkdir d) [desk;run];
   let template=read(Filename.dirname(Resources.controller())/(if per_request then "prompts/monopoly.md" else "prompts/diplomat.md")) in
   let template=replace_all template "{{WAIT_SECONDS}}" wait_seconds in
+  let shared_ci = string (field "ci" c) <> "" in
+  let template = if shared_ci then template ^ "\nIf a local checker runs out of guest memory, inspect the diff and submit the ready candidate with market-inbox done. State which checks could not run. The market has shared CI for submitted candidates.\n" else template in
   write (desk/"INSTRUCTIONS.md") (replace_all (replace_all template "{{AGENT}}" participant) "{{MARKET}}" market);
   let token=Market.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
   let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if per_request then ["--inbox-tui"]
-    else if provider = "gremlin" then ["--env"; "AGORA_MARKET_RESIDENT=1"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
+    else if provider = "gremlin" then ["--env"; "AGORA_MARKET_RESIDENT=1"] else []) @ (if provider = "gremlin" && shared_ci then ["--env"; "AGORA_MARKET_SHARED_CI=1"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
     "--market-database";string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c));
     "--market-token-file";Resources.runtime root market/"participants"/participant/"workspace-token";
     "--market-inbox";inbox;"--market-inbox-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
