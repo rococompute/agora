@@ -129,7 +129,7 @@ agora source cat REPO PATH                a file at HEAD
 agora source log REPO [-n N]              recent commits
 agora gremlin new --repo REPO|./DIR --goal FILE [--id ID]    thread using gremlin
 agora thread new --repo REPO|./DIR --goal FILE --agent AGENT [--id ID]
-                 [--host ID] [--ci CMD] [--browser | --browser-host ID] [--self-merge on|off]
+                 [--host ID] [--ci CMD] [--browser | --no-browser | --browser-host ID] [--self-merge on|off]
 agora thread start|stop|restart ID
 agora thread teardown ID [ID ...] [--confirm-orchestrators TOKEN]
     If any target is an orchestrator, review its ID and host before confirming.
@@ -498,7 +498,7 @@ def threads(thread, held, sub, rest, request):
         found, extra = options(rest, {
             "--untrusted-provider": "bool", "--disclose": "many", "--gremlin-provider": "value",
             "--host": "value", "--repo": "value", "--goal": "value", "--agent": "value", "--id": "value",
-            "--ci": "value", "--browser": "bool", "--browser-host": "value", "--self-merge": "value",
+            "--ci": "value", "--browser": "bool", "--no-browser": "bool", "--browser-host": "value", "--self-merge": "value",
         })
         if extra:
             raise Refused(f"unexpected arguments {extra}")
@@ -527,7 +527,11 @@ def threads(thread, held, sub, rest, request):
                 argv += ["--ci", found["--ci"]]
             if "--browser-host" in found:
                 argv += ["--browser-host", found["--browser-host"]]
-            if found.get("--browser"):
+            if found.get("--no-browser"):
+                if found.get("--browser") or "--browser-host" in found:
+                    raise Refused("--no-browser conflicts with browser access")
+                argv.append("--no-browser")
+            elif found.get("--browser"):
                 argv.append("--browser")
             result = agora(*argv)
         if result["status"] == 0:

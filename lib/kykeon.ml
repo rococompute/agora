@@ -9,16 +9,20 @@ let lease root market participant f =
   (try Unix.lockf fd Unix.F_TLOCK 0 with _->Unix.close fd;fail "participant already has an active workspace operation");
   Lwt.finalize f (fun ()->Unix.close fd;Lwt.return_unit)
 (* Operator-owned runtime state; guest checkpoints only contain workspace files. *)
-let browser_args root market participant =
-  let preview = Resources.runtime root market/"browser-preview" in
-  try ["--browser-preview";String.trim(read preview);
-       "--browser-log-dir";Resources.runtime root market/"participants"/participant/"browsers"]
-  with Sys_error _ when not (Sys.file_exists preview) ->
-    match Sys.getenv_opt "BROWSER_HOST_ACCESS" with
-    | Some ("agent" | "viewer" | "devtools") -> ["--browser";"--browser-log-dir";
-        Resources.runtime root market/"participants"/participant/"browsers"]
-    | Some _ -> fail "BROWSER_HOST_ACCESS must be agent, viewer or devtools"
-    | None -> []
+let browser_args root market participant provider =
+  let run = Resources.runtime root market in
+  let preview = run/"browser-preview" in
+  let logs = ["--browser-log-dir";run/"participants"/participant/"browsers"] in
+  match Sys.getenv_opt "BROWSER_HOST_ACCESS" with
+  | Some "off" -> []
+  | access ->
+    try ["--browser-preview";String.trim(read preview)] @ logs
+    with Sys_error _ when not (Sys.file_exists preview) ->
+      match access with
+      | Some ("agent" | "viewer" | "devtools") -> "--browser" :: logs
+      | Some _ -> fail "BROWSER_HOST_ACCESS must be off, agent, viewer or devtools"
+      | None when canonical_agent provider = "gremlin" -> "--browser" :: logs
+      | None -> []
 
 let turn root market participant args =
   id participant;
@@ -35,7 +39,7 @@ let turn root market participant args =
   let terminal = match provider,args with
     | "claude",["--dangerously-skip-permissions";_] | "codex",["--dangerously-bypass-approvals-and-sandbox";_] -> true
     | _ -> false in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ browser_args root market participant @ [
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ browser_args root market participant provider @ [
     "--run-dir";run;"--workspace-backend";endpoint;
     "--workspace-token";String.trim(read(dir/"workspace-token"));
     "--market-database";endpoint;"--market-token-file";dir/"workspace-token";

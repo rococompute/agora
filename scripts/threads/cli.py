@@ -64,6 +64,9 @@ def new(args):
     args.agent = canonical_agent(args.agent)
     gremlin = args.agent == "gremlin"
     restricted = getattr(args, "untrusted_provider", False) or (gremlin and os.environ.get("MINI_SOMA_TRUST") == "untrusted")
+    if args.browser is False and args.browser_host is not None:
+        raise ValueError("--no-browser conflicts with --browser-host")
+    browser = (gremlin and not restricted) if args.browser is None else args.browser
     paths = getattr(args, "disclose", None) or []
     if getattr(args, "gremlin_provider", None) and not restricted:
         raise ValueError("--gremlin-provider requires --untrusted-provider")
@@ -140,7 +143,7 @@ def new(args):
             "kind": "thread",
             "targetHost": args.host,
             "agent": args.agent,
-            "browser": args.browser or args.browser_host is not None,
+            "browser": browser or args.browser_host is not None,
             "browserHost": args.browser_host,
             "state": "stopped",
             "self_merge": not gremlin and args.self_merge != "off",
@@ -285,7 +288,8 @@ def cli():
     )
     p.add_argument("--pi-provider", help="Pi's model route (default chatgpt)")
     p.add_argument("--pi-model", help="Pi's model")
-    p.add_argument("--browser", action="store_true", help="enable the on-demand guest browser")
+    p.add_argument("--browser", action=argparse.BooleanOptionalAction, default=None,
+                   help="enable the on-demand guest browser (default for standard Gremlin threads)")
     p.add_argument("--browser-host", help="enable the browser and prefer this compute host for it")
     p.add_argument("--ci", default="")
     p.add_argument("--sh-command", help="guest script for a model-free sh thread")

@@ -15,6 +15,8 @@ agora thread start "$id"
 
 `agora gremlin new` remains a shorthand for the same command. Older configs using `mini-soma-agent` are accepted. The generated ID starts with `gremlin-`; `--id` supplies your own. The launcher uses the ARM64 image built by `./build image` in the sibling `gremlin` checkout.
 
+New standard Gremlin threads have on-demand browser access. Pass `--no-browser` to disable it or `--browser-host ID` to prefer a browser host. Gremlin market participants also receive the on-demand browser by default. Starting the market with `BROWSER_HOST_ACCESS=off` disables its browser launch options. Chromium starts when the guest requests it with `browser`.
+
 Use `--untrusted-provider` for a gremlin with fixed file tools. Repeat `--disclose PATH` for each tracked UTF-8 file the provider may see. The goal and explicitly disclosed files form the guest workspace. Choose `--gremlin-provider chatgpt|deepseek` at creation. Inspect the final diff with `agora thread pending ID`, then accept it with `agora thread merge ID N` or reject it. Gremlin console logs are limited to 8 MiB each and added Git objects have a 32 MiB reservation budget per thread.
 
 Build Agora and Kykeon's guest image before starting a thread. The host

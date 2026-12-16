@@ -102,8 +102,13 @@ def main(tmp):
     goal.write_text("Implement the sample change.")
     gremlin = run(AGORA, "gremlin", "new", "--repo", repo, "--goal", goal).strip()
     assert gremlin.startswith("gremlin-")
-    assert json.loads(cli("status", gremlin))["agent"] == "gremlin"
+    initial = json.loads(cli("status", gremlin))
+    assert initial["agent"] == "gremlin" and initial["browserEnabled"]
     cli("teardown", gremlin)
+    for flags in (["--no-browser"], ["--untrusted-provider", "--disclose", "test.sh"]):
+        name = cli("new", "--agent", "gremlin", "--repo", repo, "--goal", goal, *flags).strip()
+        assert json.loads(cli("status", name))["browserEnabled"] is False
+        cli("teardown", name)
     cli(
         "new",
         "--id",
