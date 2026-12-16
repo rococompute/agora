@@ -5,7 +5,7 @@ import json
 from pathlib import PurePosixPath
 
 import repository
-from state import locked, commit_landing
+from state import locked, commit_landing, decide
 
 FILE_BYTES = 32768
 MAX_FILES = 16
@@ -68,11 +68,15 @@ def finish(directory, payload, token):
             if repository.head(repo) != base:
                 raise ValueError("repository changed since the workspace was disclosed")
             title = "Gremlin workspace changes"
-            commit = commit_landing(directory, state, base, changes, title, "Submitted for independent review")
+            commit = commit_landing(directory, state, base, changes, title, "Restricted workspace submission")
             number = len(state["landings"]) + 1
             repository.git(repo, "update-ref", f"refs/heads/land/{number}", commit)
             state["landings"].append({"id": number, "base": base, "commit": commit, "title": title,
-                                      "note": "Submitted for independent review", "output": "", "state": "pending"})
-        state.update(state="finished", self_merge=False, reviewDigest=digest, reviewLanding=number,
-                     summary=f"Pending review of landing {number}." if number else "Completed without changes.")
+                                      "note": "Restricted workspace submission", "output": "", "state": "pending"})
+        summary = "Completed without changes."
+        if number is not None:
+            summary = f"Merged landing {number}." if state["self_merge"] else f"Pending review of landing {number}."
+        state.update(state="finished", reviewDigest=digest, reviewLanding=number, summary=summary)
+        if number is not None and state["self_merge"]:
+            decide(directory, state, state["landings"][-1], "merge")
         return {"landing": number}

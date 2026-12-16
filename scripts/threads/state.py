@@ -52,8 +52,6 @@ def locked(directory):
         if "decision" in state:
             finish_decision(directory, state)
             atomic(path, json.dumps(state))
-        if canonical_agent(state.get("agent")) == "gremlin":
-            state["self_merge"] = False
         status = state.get("state")
         # Also repair retained plans from older releases or an interrupted transition.
         sync_plan_heading(directory, status)

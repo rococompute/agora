@@ -57,7 +57,7 @@ def main():
             return subprocess.check_output([ROOT / "agora", *args], env=env, text=True)
         try:
             cli("gremlin", "new", "--id", name, "--repo", seed, "--goal", root / "goal",
-                "--untrusted-provider", "--gremlin-provider", provider, "--disclose", "main.soma")
+                "--self-merge", "off", "--untrusted-provider", "--gremlin-provider", provider, "--disclose", "main.soma")
             directory = registry / "runtime" / name
             cli("thread", "start", name)
             deadline = time.monotonic() + 900

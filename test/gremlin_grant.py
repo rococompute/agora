@@ -65,7 +65,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert send("POST", "/gremlin-submit", payload) == (200, {"landing": 1})
             assert send("POST", "/gremlin-submit", payload) == (200, {"landing": 1})
             assert send("POST", "/gremlin-submit", dict(payload, files={"public": "second"}))[0] == 409
-            assert len(json.loads(config.read_text())["landings"]) == 1
+            item, = json.loads(config.read_text())["landings"]
+            assert item["state"] == "merged"
+            assert subprocess.check_output(["git", "--git-dir", directory / "repo", "rev-parse", "main"], text=True).strip() == item["commit"]
         finally:
             inbox.shutdown()
             worker.join()

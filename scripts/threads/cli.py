@@ -75,8 +75,9 @@ def new(args):
     if restricted and (not gremlin or not args.repo or args.workspace or args.browser or
                        getattr(args, "browser_host", None) or args.orchestrator or args.ci):
         raise ValueError("restricted gremlins need a repository and an isolated review workspace")
-    if gremlin and args.self_merge == "on":
-        raise ValueError("gremlin landings require independent review")
+    merge_policy = args.self_merge or os.environ.get("AGORA_SELF_MERGE", "on")
+    if merge_policy not in ("on", "off"):
+        raise ValueError("AGORA_SELF_MERGE must be on or off")
     work = kept_workspace(args.workspace) if args.workspace else None
     if args.goal is None and work is None:
         raise ValueError("--goal FILE is required (or --workspace DIR with a GOAL.md)")
@@ -146,7 +147,7 @@ def new(args):
             "browser": browser or args.browser_host is not None,
             "browserHost": args.browser_host,
             "state": "stopped",
-            "self_merge": not gremlin and args.self_merge != "off",
+            "self_merge": merge_policy == "on",
             "operator_edits": args.operator_edits == "on",
             "next_item": 1,
             "landings": [],
@@ -296,7 +297,7 @@ def cli():
     p.add_argument("--gremlin-provider", choices=["chatgpt", "deepseek"], help="restricted guest broker route")
     p.add_argument("--untrusted-provider", action="store_true", help="use the restricted gremlin guest")
     p.add_argument("--disclose", action="append", metavar="PATH", help="allow provider access to this tracked text file")
-    p.add_argument("--self-merge", choices=["on", "off"])
+    p.add_argument("--self-merge", choices=["on", "off"], help="automatically merge passing landings (default: AGORA_SELF_MERGE or on)")
     p.add_argument("--operator-edits", choices=["on", "off"], default="on")
     for name in (
         "start",
@@ -515,10 +516,7 @@ def operate(args):
                             raise ValueError("finish claimed mailbox turns before switching agents")
                 state["agent"] = args.agent
                 if args.agent == "gremlin":
-                    state["self_merge"] = False
                     state["importPiHistory"] = True
-            if canonical_agent(state.get("agent")) == "gremlin" and args.self_merge == "on":
-                raise ValueError("gremlin landings require independent review")
             for k in ("self_merge", "operator_edits"):
                 if getattr(args, k):
                     state[k] = getattr(args, k) == "on"

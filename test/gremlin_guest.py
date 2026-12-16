@@ -89,7 +89,7 @@ def check(provider):
                 time.sleep(.05)
             env["BROKER_PORT"] = (root / "port").read_text()
             cli("gremlin", "new", "--id", name, "--repo", seed, "--goal", root / "goal",
-                "--untrusted-provider", "--gremlin-provider", provider, "--disclose", "greeting.txt")
+                "--self-merge", "off", "--untrusted-provider", "--gremlin-provider", provider, "--disclose", "greeting.txt")
             directory = registry / "runtime" / name
             cli("thread", "start", name)
             deadline = time.monotonic() + 90

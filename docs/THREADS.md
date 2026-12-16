@@ -1,7 +1,7 @@
 # Threads: one durable agent, a plan file, no Market
 
 Status: implemented. Create a thread with `agora thread new`, then run
-`agora thread start ID` with the returned ID. Gremlins require independent landing review. Other agents default to self-merge.
+`agora thread start ID` with the returned ID. New threads default to self-merge, including Gremlins. Use `--self-merge off` to require operator review, or set `AGORA_SELF_MERGE=off` in the creating process to make review its default. An explicit thread flag takes precedence. Delegated coding workers follow the merge policy in their delegation grant.
 Operator plan edits default to on. Use `agora thread attach ID` for the
 writable terminal, `agora thread watch ID` for read-only access, and
 `agora thread panel ID` for plan progress and landing review. C12 opens the live PLAN.md file in its native Markdown viewer alongside the writable terminal. Pending landings have a separate review tab. Ctrl-] detaches a terminal.

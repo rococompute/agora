@@ -16,7 +16,7 @@ class Delegation(unittest.TestCase):
     def test_reconcile(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            grant = dict(repositories=["example"], workers={"research":"pi","coding":"codex"},
+            grant = dict(repositories=["example"], workers={"research":"pi","coding":"gremlin"},
                          concurrency=1, self_merge=True)
             (root/"delegation.json").write_text(json.dumps({"guest:test": grant}))
             def request(*args, owner="guest:test:1"):

@@ -85,7 +85,7 @@ def request(root, principal, owner, args, mail=None):
                 or capability not in ("research", "coding") or capability not in grant["workers"]):
             raise ValueError("repository or worker capability outside grant")
         agent = canonical_agent(grant["workers"][capability])
-        merge = capability == "coding" and agent != "gremlin" and grant["self_merge"]
+        merge = capability == "coding" and grant["self_merge"]
         if (agent not in ("claude", "codex", "grok", "muse", "pi", "opencode", "prime", "gremlin")
                 or not goal.strip() or len(goal.encode()) > 16384):
             raise ValueError("invalid worker policy or goal")
