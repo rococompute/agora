@@ -121,7 +121,8 @@ let run root market participant =
   let token=Market.net root market/".standalone"/participant/"token" in
   if not(Sys.file_exists token) then fail "%s has no inbox token: the market's nodes are not up" participant;
   let inbox=string(field "gateway" c)^":"^string_of_int(int(field "inbox_port" c)) in
-  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if per_request then ["--inbox-tui"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
+  let argv=[string(field "kykeon" c)/"scripts/agent.sh";provider] @ Kykeon.browser_args root market participant @ (if per_request then ["--inbox-tui"]
+    else if provider = "gremlin" then ["--env"; "AGORA_MARKET_RESIDENT=1"] else []) @ ["--run-dir";run;"--workspace-dir";desk;
     "--market-database";string(field "gateway" c)^":"^string_of_int(int(field "rpc_port" c));
     "--market-token-file";Resources.runtime root market/"participants"/participant/"workspace-token";
     "--market-inbox";inbox;"--market-inbox-token-file";token;"--console";"raw";"--logs";"error";"--"] @ args in
