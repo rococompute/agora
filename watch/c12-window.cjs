@@ -34,7 +34,7 @@ function windowGraph(window, model, d3, radial, edgeAvoidance) {
   const sim = d3.forceSimulation(nodes).stop()
     .force("link", d3.forceLink(links).id(n => n.id).strength(0.15)
       .distance(l => Math.hypot(l.target.targetX-l.source.targetX, l.target.targetY-l.source.targetY)))
-    .force("charge", d3.forceManyBody().strength(n => charge[n.kind]))
+    .force("charge", d3.forceManyBody().strength(n => charge[n.kind] ?? -10))
     .force("collide", d3.forceCollide().radius(clearance))
     .force("edges", edgeAvoidance(d3).links(links))
     .force("x", d3.forceX(n => n.targetX).strength(0.35))

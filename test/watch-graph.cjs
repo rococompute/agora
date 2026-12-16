@@ -49,8 +49,8 @@ assert.deepEqual(edges.map(e => [e.source, e.target]), [["folder","pane"], ["pan
 assert.ok(edges.every(e => Number.isInteger(e.rgb) && e.width > 0));
 assert.deepEqual(mirrored.map(n => n.id), ["folder", "pane", "agent", "browser"]);
 assert.equal(mirrored.find(n => n.id === "browser").label, "codex browser");
-assert.equal(mirrored.find(n => n.id === "browser").rgb, 0x6c71c4);
-assert.equal(mirrored.find(n => n.id === "agent").rgb, 0xd33682);
+assert.equal(mirrored.find(n => n.id === "browser").rgb, 0xd699b6);
+assert.equal(mirrored.find(n => n.id === "agent").rgb, 0xd699b6);
 assert.equal(mirrored.find(n => n.id === "pane").rgb, 0x268bd2);
 
 // Focus and a request for attention may share a color but only the latter pulses.
@@ -66,6 +66,8 @@ const threadFeed = graph({...snapshot, runs: [...snapshot.runs, thread]});
 assert.equal(threadFeed.metrics.runningAgents, 3);
 assert.deepEqual(threadFeed.nodes.filter(n => n.id.startsWith("thread/")).map(n => n.id),
   ["thread/todo", "thread/todo/plan", "thread/todo/review", "thread/todo/agent/codex"]);
+assert.deepEqual(["waiting", "running", null].map(ci => graph({version:1, runs:[{...thread, ci}]}).nodes
+  .filter(n => n.id === "thread/todo/ci").length), [1, 1, 0]);
 const done = graph({version:1, runs:[{...thread, state:["completed"], hasPendingLandings:false}]});
 assert.equal(done.metrics.runningAgents, 0);
 assert.deepEqual(done.nodes.map(n=>n.id), ["agora","thread/todo","thread/todo/plan"]);
@@ -83,6 +85,14 @@ const threadWorkspace = {id:"thread", title:"Todo thread", panes:[
 const threadMirror = render({sidebar_graph:{...sidebarGraph, selectedId:null,
   items:[{kind:"workspace", ...threadWorkspace}]}});
 assert.deepEqual(threadMirror.nodes.map(n => n.id), ["thread", "planning", "plan", "review", "worker", "build"]);
-assert.equal(threadMirror.nodes.find(n => n.id === "build").rgb, 0xd33682);
+assert.equal(threadMirror.nodes.find(n => n.id === "build").rgb, 0xe69875);
 assert.deepEqual(threadMirror.edges.map(e => [e.source,e.target]),
   [["thread","planning"], ["planning","plan"], ["planning","review"], ["thread","worker"], ["thread","build"]]);
+
+// A thread's CI and a registry's databases are nodes without a pane.
+const ciMirror = render({sidebar_graph:{...sidebarGraph, selectedId:null, items:[{kind:"group", id:"agora", name:"Agora",
+  databases:[{database:{id:"notes", name:"notes"}}],
+  members:[{...threadWorkspace, ci:"running"}, {id:"other", title:"Other", panes:[]}]}]}});
+const ci = ciMirror.nodes.find(n => n.id === "thread/ci");
+assert.deepEqual([ci.parent, ci.label, ci.rgb], ["thread", "CI", 0xe69875]);
+assert.ok(ciMirror.nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y)));

@@ -32,6 +32,7 @@ function graph(catalog, hasPlan = () => false) {
       add(thread, "agora", run.id, 0x93a1a1, 10);
       add(thread + "/plan", thread, "PLAN.md", 0x93a1a1, 10, "plan");
       if (run.hasPendingLandings) add(thread + "/review", thread, "Review landings", 0x268bd2, 10);
+      if (run.ci) add(thread + "/ci", thread, "CI", 0xd33682, 12);
       if (run.state.includes("running")) {
         for (const p of run.participants) {
           add(thread + "/agent/" + p.name, thread, p.name, 0xeee8d5, 12, "agent");
