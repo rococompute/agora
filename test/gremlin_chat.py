@@ -25,8 +25,19 @@ def broker(tokens):
             )
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             messages = data["input"]
-            latest = messages[-1]["content"]
-            if latest == "Create a worker":
+            latest = messages[-1].get("content", messages[-1].get("output"))
+            assert data["tools"][0]["name"] == "run_bash"
+            if latest.startswith("Read INSTRUCTIONS.md and GOAL.md"):
+                answer = "```bash\nexport CHAT_MARKER=retained; echo goal-started\n```"
+            elif latest == "Show the marker":
+                answer = '```bash\nprintf "%s" "$CHAT_MARKER"\n```'
+            elif "goal-started" in latest:
+                answer = "Ready for follow-up."
+            elif latest.startswith("exit 0") and "retained" in latest:
+                answer = "The shell retained the marker."
+            elif latest == "Show an example":
+                answer = "Example only: \n```bash\nexit 9\n```"
+            elif latest == "Create a worker":
                 answer = "```bash\nagora thread new --id chat-worker --repo ./seed --agent sh --goal request.md\n```"
             elif latest == "Send test mail":
                 answer = "```bash\nagora mail send peer@example.org Test Hello request-1\n```"
@@ -36,7 +47,7 @@ def broker(tokens):
                     "Mail queued." if '"queued"' in latest else "Worker chat-worker."
                 )
             elif latest == "Which worker?":
-                assert any(m["content"] == "Worker chat-worker." for m in messages)
+                assert any(m.get("content") == "Worker chat-worker." for m in messages)
                 answer = "The worker was chat-worker."
             else:
                 assert latest.startswith("Email from "), latest
@@ -48,7 +59,8 @@ def broker(tokens):
                         type="response.completed",
                         response=dict(
                             status="completed",
-                            output=[
+                            output=[dict(type="function_call", name="run_bash", call_id="fixture",
+                                         arguments=json.dumps({"command":answer[8:-4]}))] if answer.startswith("```bash\n") else [
                                 dict(
                                     type="message",
                                     role="assistant",
@@ -108,10 +120,10 @@ def exercise(base):
         cli("thread", "start", "captain", "--rpc")
         wait((registry / "runtime/captain/gizmo-rpc.sock").is_socket)
 
-    def query(kind, **fields):
+    def query(kind, thread="captain", **fields):
         with socket.socket(socket.AF_UNIX) as peer:
             peer.settimeout(40)
-            peer.connect(str(registry / "runtime/captain/gizmo-rpc.sock"))
+            peer.connect(str(registry / "runtime" / thread / "gizmo-rpc.sock"))
             with peer.makefile("rb") as reader:
                 peer.sendall(
                     json.dumps(dict(type=kind, id="test", **fields)).encode() + b"\n"
@@ -214,6 +226,22 @@ def exercise(base):
             for p in (registry / "runtime").iterdir()
             if (p / "thread.json").exists()
         } == {"chat-worker", "captain"}
+        cli("thread", "stop", "captain")
+        cli("thread", "new", "--id", "solo", "--agent", "gremlin", "--no-browser",
+            "--repo", registry / "runtime/chat-worker/repo", "--goal", work / "request.md")
+        cli("thread", "start", "solo")
+        solo = registry / "runtime/solo"
+        wait((solo / "gizmo-rpc.sock").is_socket)
+        assert (solo / "PLAN.md").is_file()
+        wait(lambda: not query("get_state", "solo")["isStreaming"])
+        assert query("prompt", "solo", message="Show an example").startswith("Example only:")
+        assert query("prompt", "solo", message="Show the marker") == "The shell retained the marker."
+        history = query("get_messages", "solo")["messages"]
+        assert sum(m.get("toolName") == "run_bash" for m in history) == 2
+        cli("thread", "stop", "solo")
+        cli("thread", "start", "solo")
+        wait((solo / "gizmo-rpc.sock").is_socket)
+        assert query("get_messages", "solo")["messages"] == history
         print(
             "Gremlin chat, worker creation, reconnect and offline mail passed",
             flush=True,
@@ -225,6 +253,8 @@ def exercise(base):
                 print(p.name, p.read_text(errors="replace")[-2200:], file=sys.stderr)
         raise
     finally:
+        if (registry / "runtime/solo/thread.json").exists():
+            cli("thread", "stop", "solo")
         if (registry / "runtime/captain/thread.json").exists():
             cli("thread", "stop", "captain")
         if (registry / "irmin").exists():

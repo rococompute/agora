@@ -26,7 +26,7 @@ def authorized(directory, state):
         and state.get("id") == directory.name
         and canonical_agent(state.get("agent")) in ("pi","gremlin")
         and not state.get("restrictedGremlin")
-        and bool(state.get("workspace"))
+        and (bool(state.get("workspace")) or canonical_agent(state.get("agent")) == "gremlin")
     )
 
 

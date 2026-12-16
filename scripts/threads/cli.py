@@ -476,7 +476,12 @@ def operate(args):
         return
     with locked(d) as state:
         if args.cmd == "start":
-            if state.get("orchestrator") and canonical_agent(state["agent"]) == "gremlin":
+            gremlin = canonical_agent(state["agent"]) == "gremlin" and not state.get("restrictedGremlin")
+            # Keep an already-running legacy guest in its current transport until restart.
+            explicit_workspace_chat = args.rpc and state.get("workspace") and not state.get("goalChat")
+            goal_chat = (gremlin and not state.get("orchestrator") and not explicit_workspace_chat
+                         and (d / "PLAN.md").is_file())
+            if gremlin and (state["state"] != "running" or state.get("rpc")):
                 args.rpc = True
             if args.rpc and not gizmo_rpc.authorized(d, state):
                 raise ValueError("RPC requires a trusted Pi or Gremlin workspace")
@@ -484,7 +489,8 @@ def operate(args):
                 raise ValueError("stop the thread before switching its UI to RPC")
             if state["state"] != "running":
                 state["rpc"] = args.rpc
-            if state["state"] != "running" and (state.get("orchestrator") or args.rpc) and canonical_agent(state["agent"]) in ("pi","gremlin"):
+                state["goalChat"] = goal_chat
+            if state["state"] != "running" and not goal_chat and (state.get("orchestrator") or args.rpc) and canonical_agent(state["agent"]) in ("pi","gremlin"):
                 if not (d / "SYSTEM.md").exists():
                     atomic(d / "SYSTEM.md", (d / "GOAL.md").read_text())
                 if (d / "PLAN.md").exists():
@@ -494,7 +500,7 @@ def operate(args):
             state["state"] = "stopped"
         if args.cmd == "set":
             if args.agent and args.agent != canonical_agent(state["agent"]):
-                if state["state"] != "stopped" or runtime.running(d) or not gizmo_rpc.authorized(d, state):
+                if not state.get("workspace") or state["state"] != "stopped" or runtime.running(d) or not gizmo_rpc.authorized(d, state):
                     raise ValueError("switch agents on a stopped, trusted Pi or Gremlin workspace")
                 if state.get("sonicPi") and args.agent == "gremlin":
                     raise ValueError("disable the Pi audio capability before switching agents")

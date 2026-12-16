@@ -112,12 +112,16 @@ def serve(worker, listener, inbox, allowed, validate):
     )
     identity = hashlib.sha256(f"{d.resolve()}\0{cfg['createdAt']}".encode()).hexdigest()
     kept = inbox.kept
-    system = (d / "SYSTEM.md").read_text()
-    for name in ("INSTRUCTIONS.md", "MEMORY.md"):
+    goal_chat = cfg.get("goalChat", False)
+    system = ("You are a general-purpose agent working on an Agora assignment. "
+              "Use plan to track progress, land repository changes and verify the landing, "
+              "then run thread done with a summary when the goal is met."
+              if goal_chat else (d / "SYSTEM.md").read_text())
+    for name in (("INSTRUCTIONS.md", "MEMORY.md") if kept else ()):
         path = kept.target(name)
         if path.is_file() and not path.is_symlink():
             system += "\n\n" + name + "\n" + path.read_text()
-    folder = kept.target(".gremlin-sessions")
+    folder = d / ".gremlin-sessions" if goal_chat else kept.target(".gremlin-sessions")
     folder.mkdir(mode=0o700, exist_ok=True)
     info = folder.lstat()
     if (
@@ -126,7 +130,7 @@ def serve(worker, listener, inbox, allowed, validate):
         or info.st_mode & 0o077
     ):
         raise ValueError("Gremlin sessions require an owner-only workspace directory")
-    path = folder / (identity + ".sqlite")
+    path = folder / ("chat.sqlite" if goal_chat else identity + ".sqlite")
     if any(
         (folder / (path.name + suffix)).is_symlink()
         for suffix in ("", "-wal", "-shm", "-journal")
@@ -134,7 +138,10 @@ def serve(worker, listener, inbox, allowed, validate):
         raise ValueError("unsafe Gremlin session path")
     limit = str(cfg.get("env", {}).get("MINI_SOMA_TURNS", "100000"))
     session = module.Session(path, system, int(limit) if limit.isdecimal() else 100000)
-    if cfg.get("importPiHistory"):
+    if goal_chat:
+        session.enqueue("Read INSTRUCTIONS.md and GOAL.md, then run plan and continue the thread.\n\n"
+                        + (d / "GOAL.md").read_text(), key="assignment")
+    if kept and cfg.get("importPiHistory"):
         import_pi(session, kept, module)
     module.pump(
         worker,
